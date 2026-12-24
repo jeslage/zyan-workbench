@@ -2,7 +2,9 @@
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
 body { background: var(--panel); color: #eee; }
-.app { display: grid; grid-template-columns: 1fr 320px; height: 100%; }
+.app { position: relative; display: grid; grid-template-columns: 1fr 332px; height: 100%; background: var(--bg); }
+/* Drag handle over the gap above the floating panel (the stage has its own, see .stage::before). */
+.app::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 12px; -webkit-app-region: drag; }
 .stage { position: relative; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .stage { padding-bottom: 56px; }
 /* Drag handle for the frameless window (also keeps clicks off the traffic lights). */
@@ -14,7 +16,7 @@ body { background: var(--panel); color: #eee; }
 .drop input, .file input { display: none; }
 button, .file { background: #222; color: #eee; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 button:hover, .file:hover { background: #333; }
-.panel { position: relative; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: #0d0d0f; --accent: #7b8cff; }
+.panel { position: relative; min-height: 0; overflow: hidden; margin: 12px 12px 12px 0; border: 1px solid var(--line); border-radius: 14px; background: #0d0d0f; --accent: #7b8cff; }
 .group { border-bottom: 1px solid #1c1c21; padding: 4px 0 8px; }
 .group-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: #8a8a93; text-transform: uppercase; letter-spacing: .1em; font-size: 11px; padding: 12px 0 8px; text-align: left; }
 .group-head:hover { color: #fff; background: none; }
