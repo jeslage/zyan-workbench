@@ -1,5 +1,5 @@
 import { ScrollArea } from '@base-ui/react/scroll-area'
-import { useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { controlsFor, STYLE_DEFAULTS, STYLES, type EffectParams, type Style } from '../effect/params'
 import { ColorPicker } from './ColorPicker'
 import { ExportTab } from './ExportTab'
@@ -20,9 +20,10 @@ interface Props {
   onChange: (p: EffectParams) => void
   presets: Record<string, EffectParams>
   file: File | null
+  videoRef: RefObject<HTMLVideoElement | null>
 }
 
-export function ControlsPanel({ params, onChange, presets, file }: Props) {
+export function ControlsPanel({ params, onChange, presets, file, videoRef }: Props) {
   const { t, lang, setLang } = useT()
   const visible = controlsFor(params.style)
   const groups = [...new Set(visible.map((c) => c.group))]
@@ -112,6 +113,8 @@ export function ControlsPanel({ params, onChange, presets, file }: Props) {
             onRename={rename}
             exists={exists}
             onNotify={flash}
+            videoRef={videoRef}
+            fileKey={file ? `${file.name}:${file.size}:${file.lastModified}` : 'sample'}
           />
         )}
 

@@ -174,6 +174,13 @@ export class ZyanRenderer {
     }, p, time, video.currentTime, split)
   }
 
+  /** Render a canvas or bitmap at the given size (used for the preset thumbnails). */
+  renderSource(source: TexImageSource, w: number, h: number, p: EffectParams, time: number, mediaTime = time) {
+    this.drawFrame(w, h, () => {
+      this.gl.texImage2D(this.gl.TEXTURE_2D, 0, this.gl.RGBA, this.gl.RGBA, this.gl.UNSIGNED_BYTE, source)
+    }, p, time, mediaTime, 0)
+  }
+
   /** Render raw RGBA pixels (top row first) at their native size. Used by the server-side export. */
   renderRaw(data: Uint8Array, w: number, h: number, p: EffectParams, time: number) {
     this.drawFrame(w, h, () => {
