@@ -14,7 +14,7 @@ body { background: var(--panel); color: #eee; }
 .drop input, .file input { display: none; }
 button, .file { background: #222; color: #eee; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 button:hover, .file:hover { background: #333; }
-.panel { position: relative; padding: 0 16px 28px; overflow-y: auto; border-left: 1px solid var(--line); background: #0d0d0f; --accent: #7b8cff; }
+.panel { position: relative; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: #0d0d0f; --accent: #7b8cff; }
 .group { border-bottom: 1px solid #1c1c21; padding: 4px 0 8px; }
 .group-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: #8a8a93; text-transform: uppercase; letter-spacing: .1em; font-size: 11px; padding: 12px 0 8px; text-align: left; }
 .group-head:hover { color: #fff; background: none; }
@@ -38,6 +38,11 @@ button:hover, .file:hover { background: #333; }
 .range:hover::-webkit-slider-thumb, .range:active::-webkit-slider-thumb { transform: scale(1.2); }
 .range:focus-visible { outline: none; }
 .range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #0d0d0f, 0 0 0 5px var(--accent); }
+.panel-viewport { height: 100%; padding: 0 16px 28px; overscroll-behavior: contain; }
+.scrollbar { display: flex; justify-content: center; width: 10px; padding: 3px 2px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.scrollbar[data-hovering], .scrollbar[data-scrolling] { opacity: 1; pointer-events: auto; transition-duration: .08s; }
+.scrollbar-thumb { width: 100%; border-radius: 999px; background: #ffffff33; }
+.scrollbar-thumb:hover, .scrollbar[data-scrolling] .scrollbar-thumb { background: #ffffff59; }
 .toast { position: sticky; bottom: 0; margin: 12px auto 0; width: max-content; background: #fff; color: #0a0a0a; font-size: 12px; padding: 6px 12px; border-radius: 999px; }
 .error { color: #ff8a8a; }
 button.primary, a.primary { background: #7b8cff; color: #0a0a0a; border: 0; border-radius: 6px; padding: 7px 12px; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
