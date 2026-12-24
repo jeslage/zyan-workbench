@@ -7,7 +7,7 @@ import { ControlsPanel } from './ui/ControlsPanel'
 import { TransportBar } from './ui/TransportBar'
 import './index.css'
 
-const BAR_H = 56
+const BAR_H = 68 // transport bar (56) + its margin (12)
 const PAD = 24
 
 export default function App() {

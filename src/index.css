@@ -6,7 +6,7 @@ body { background: var(--panel); color: #eee; }
 /* Drag handle over the gap above the floating panel (the stage has its own, see .stage::before). */
 .app::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 12px; -webkit-app-region: drag; }
 .stage { position: relative; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.stage { padding-bottom: 56px; }
+.stage { padding-bottom: 68px; } /* the 56px transport bar plus its 12px margin */
 /* Drag handle for the frameless window (also keeps clicks off the traffic lights). */
 .stage::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 24px; -webkit-app-region: drag; z-index: 5; }
 .viewport { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 40px #0008; }
@@ -90,7 +90,7 @@ button.primary.wide { width: 100%; padding: 9px 12px; }
 .export-buttons button { flex: none; padding: 5px 10px; font-size: 12px; }
 .bar-track { height: 3px; border-radius: 2px; background: #26262c; margin-top: 6px; overflow: hidden; }
 .bar-track div { height: 100%; background: var(--accent); transition: width .3s; }
-.transport { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #0d0d0fe6; backdrop-filter: blur(8px); color: #e6e6ec; }
+.transport { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 56px; border: 1px solid var(--line); border-radius: 14px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #0d0d0fe6; backdrop-filter: blur(8px); color: #e6e6ec; }
 .tbtn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: #a4a4ad; cursor: pointer; }
 .tbtn:hover { background: #1f1f25; color: #fff; }
 .tbtn.on { background: #7b8cff26; color: #7b8cff; }
