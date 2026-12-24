@@ -2,6 +2,8 @@
 export const en = {
   "app.drop": "Drop a video or click to upload",
   "lang.label": "Language",
+  "settings.title": "Settings",
+  "settings.close": "Close",
   "tab.controls": "Controls",
   "tab.presets": "Presets",
   "tab.export": "Export",

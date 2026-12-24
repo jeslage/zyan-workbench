@@ -3,6 +3,8 @@ import type { en } from './en'
 export const de: Record<keyof typeof en, string> = {
   "app.drop": "Video hierher ziehen oder zum Hochladen klicken",
   "lang.label": "Sprache",
+  "settings.title": "Einstellungen",
+  "settings.close": "Schließen",
   "tab.controls": "Regler",
   "tab.presets": "Presets",
   "tab.export": "Export",
