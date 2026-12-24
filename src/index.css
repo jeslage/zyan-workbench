@@ -50,7 +50,7 @@ button:hover, .file:hover { background: #333; }
 button.primary, a.primary { background: #7b8cff; color: #0a0a0a; border: 0; border-radius: 6px; padding: 7px 12px; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
 button.primary:hover, a.primary:hover { background: #95a2ff; }
 button.primary:disabled { opacity: .4; cursor: default; }
-.tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; padding: 4px 0 6px; background: #0d0d0f; margin-bottom: 12px; }
+.tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; padding: 12px 0 6px; background: #0d0d0f; margin-bottom: 4px; }
 .tabs button { flex: 1; background: none; border: 0; border-radius: 7px; padding: 7px 4px; font-size: 13px; color: #8a8a93; }
 .tabs button:hover { background: #16161a; color: #fff; }
 .tabs button.on { background: #1f1f25; color: #fff; }
