@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../i18n'
+import { readStore, writeStore } from '../storage'
 
 interface HSV { h: number; s: number; v: number } // h 0..360, s/v 0..1
 
@@ -40,18 +41,17 @@ function hsvToHex({ h, s, v }: HSV): string {
 }
 
 const PALETTE = ['#0a0a0a', '#ffffff', '#7b8cff', '#ff5fd2', '#ffd23f', '#3ddc97', '#ff6b35', '#1a0033']
-const RECENT_KEY = 'zyan.recentColors.v1'
 
 const loadRecent = (): string[] => {
   try {
-    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    const raw = JSON.parse(readStore('recentColors') ?? '[]')
     return Array.isArray(raw) ? raw.filter((c) => typeof c === 'string' && normalizeHex(c)).slice(0, 8) : []
   } catch {
     return []
   }
 }
 const saveRecent = (list: string[]) => {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)) } catch { /* storage unavailable */ }
+  writeStore('recentColors', JSON.stringify(list))
 }
 
 type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> }
