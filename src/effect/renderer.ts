@@ -1,29 +1,25 @@
-import type { EffectParams } from './params'
-import { BLIT, BLUR, SHAPE, TEMPORAL, TRAIL, VERT } from './shaders'
+import type { EffectParams, Style } from './params'
+import { BLIT, BLUR, SHAPE, VERT } from './shaders'
+import { styleDef } from './styles'
+import type { Gfx, Prog, StyleRuntime, Target } from './styles/types'
 
 const hexToRgb = (hex: string): [number, number, number] => {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)
   return m ? [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255] : [0, 0, 0]
 }
 
-interface Target { tex: WebGLTexture; fbo: WebGLFramebuffer }
-type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
-
-export class ZyanRenderer {
-  private gl: WebGL2RenderingContext
-  private progs: Record<'blur' | 'shape' | 'temporal' | 'blit' | 'trail', Prog>
-  private src: WebGLTexture
-  private a!: Target
-  private b!: Target
-  private hist: [Target, Target] | null = null
-  private histIdx = 0
-  private w = 0
-  private h = 0
-  private haveHistory = false
-  private trail: [Target, Target] | null = null
-  private trailIdx = 0
-  private lastTick = -1
-  private lastStyle: EffectParams['style'] | null = null
+/** The WebGL pipeline: shared passes (blur, contrast curve, final composite) around a pluggable style (see ./styles). */
+export class ZyanRenderer implements Gfx {
+  // `Gfx` members below are public for the styles' benefit
+  readonly gl: WebGL2RenderingContext
+  private progs: Record<'blur' | 'shape' | 'blit', Prog>
+  readonly src: WebGLTexture
+  a!: Target
+  b!: Target
+  w = 0
+  h = 0
+  private runtimes: Partial<Record<Style, StyleRuntime>> = {}
+  private lastStyle: Style | null = null
 
   private canvas: HTMLCanvasElement
 
@@ -32,21 +28,11 @@ export class ZyanRenderer {
     const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true })
     if (!gl) throw new Error('WebGL2 not supported')
     this.gl = gl
-    this.progs = {
-      blur: this.program(BLUR),
-      shape: this.program(SHAPE),
-      temporal: this.program(TEMPORAL),
-      blit: this.program(BLIT),
-      trail: this.program(TRAIL),
-    }
+    // one full-screen quad shared by every program; program() wires it to each one's `pos` attribute
     const buf = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buf)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-    for (const { p } of Object.values(this.progs)) {
-      const loc = gl.getAttribLocation(p, 'pos')
-      gl.enableVertexAttribArray(loc)
-      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
-    }
+    this.progs = { blur: this.program(BLUR), shape: this.program(SHAPE), blit: this.program(BLIT) }
     this.src = this.texture()
   }
 
@@ -59,7 +45,7 @@ export class ZyanRenderer {
     return s
   }
 
-  private program(frag: string): Prog {
+  program(frag: string): Prog {
     const gl = this.gl
     const p = gl.createProgram()!
     gl.attachShader(p, this.compile(gl.VERTEX_SHADER, VERT))
@@ -69,6 +55,9 @@ export class ZyanRenderer {
     const u: Prog['u'] = new Proxy({} as Prog['u'], {
       get: (t, k: string) => (k in t ? t[k] : (t[k] = gl.getUniformLocation(p, k))),
     })
+    const loc = gl.getAttribLocation(p, 'pos')
+    gl.enableVertexAttribArray(loc)
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
     return { p, u }
   }
 
@@ -83,7 +72,7 @@ export class ZyanRenderer {
     return t
   }
 
-  private target(): Target {
+  target(): Target {
     const gl = this.gl
     const tex = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.w, this.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
@@ -99,13 +88,21 @@ export class ZyanRenderer {
     this.h = this.canvas.height = h
     this.a = this.target()
     this.b = this.target()
-    this.hist = [this.target(), this.target()]
-    this.trail = [this.target(), this.target()]
-    this.haveHistory = false
-    this.lastTick = -1
+    for (const rt of Object.values(this.runtimes)) rt.resize()
   }
 
-  private pass(prog: Prog, out: Target | null, bind: Record<string, WebGLTexture>) {
+  /** The style's runtime, created on first use. */
+  private runtime(id: Style): StyleRuntime {
+    let rt = this.runtimes[id]
+    if (!rt) {
+      rt = styleDef(id).create(this)
+      rt.resize()
+      this.runtimes[id] = rt
+    }
+    return rt
+  }
+
+  pass(prog: Prog, out: Target | null, bind: Record<string, WebGLTexture>) {
     const gl = this.gl
     gl.bindFramebuffer(gl.FRAMEBUFFER, out?.fbo ?? null)
     gl.viewport(0, 0, this.w, this.h)
@@ -118,11 +115,11 @@ export class ZyanRenderer {
     }
   }
 
-  private draw() {
+  draw() {
     this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4)
   }
 
-  private blur(inp: WebGLTexture, sigma: number, p: EffectParams, time: number, wobble: number) {
+  blur(inp: WebGLTexture, sigma: number, time: number, wobble: number) {
     const { blur } = this.progs
     const gl = this.gl
     const set = () => {
@@ -140,10 +137,9 @@ export class ZyanRenderer {
     gl.uniform1f(blur.u.wobble, 0)
     gl.uniform2f(blur.u.dir, 0, 1 / this.h)
     this.draw()
-    void p
   }
 
-  private shape(inp: WebGLTexture, out: Target, p: EffectParams, amount: number) {
+  shape(inp: WebGLTexture, out: Target, p: EffectParams, amount: number) {
     const { shape } = this.progs
     const gl = this.gl
     this.pass(shape, out, { tex: inp })
@@ -205,8 +201,7 @@ export class ZyanRenderer {
 
     if (p.style !== this.lastStyle) this.resetHistory()
     this.lastStyle = p.style
-    const sigma = (p.blur / 100) * this.h
-    const finalTex = p.style === 'trails' ? this.trailsLook(sigma, p, time, mediaTime) : this.blobLook(sigma, p, time)
+    const finalTex = this.runtime(p.style).render(p, time, mediaTime)
 
     const { blit } = this.progs
     this.pass(blit, null, { tex: finalTex, orig: this.src })
@@ -226,66 +221,8 @@ export class ZyanRenderer {
     this.draw()
   }
 
-  /** Blur -> blob threshold -> goo -> temporal smoothing. Returns the texture to composite. */
-  private blobLook(sigma: number, p: EffectParams, time: number): WebGLTexture {
-    const gl = this.gl
-    // blur -> shape (result in `a`)
-    this.blur(this.src, sigma, p, time, p.wobble)
-    this.shape(this.b.tex, this.a, p, 1)
-    let result = this.a
-    if (p.goo > 0) {
-      this.blur(this.a.tex, sigma * 0.6, p, time, 0)
-      this.shape(this.b.tex, this.a, p, p.goo)
-      result = this.a
-    }
-
-    // temporal smoothing
-    const hist = this.hist!
-    const prev = hist[this.histIdx]
-    const next = hist[1 - this.histIdx]
-    this.pass(this.progs.temporal, next, { cur: result.tex, prev: prev.tex })
-    gl.uniform1f(this.progs.temporal.u.mixPrev, this.haveHistory ? p.temporal : 0)
-    this.draw()
-    this.histIdx = 1 - this.histIdx
-    this.haveHistory = true
-    return next.tex
-  }
-
-  /**
-   * Low-frame-rate trails. A new source frame is folded into the trail buffer only when the media clock
-   * crosses a `holdFps` boundary, so the look depends on media time, not on display refresh or export fps.
-   * The blur / contrast / colour look is then applied live to the buffer.
-   */
-  private trailsLook(sigma: number, p: EffectParams, time: number, mediaTime: number): WebGLTexture {
-    const gl = this.gl
-    const trail = this.trail!
-    const tick = Math.floor(mediaTime * p.holdFps + 1e-6)
-    if (tick !== this.lastTick) {
-      // seeking backwards or far forwards restarts the trail from the new frame
-      const reset = this.lastTick < 0 || tick < this.lastTick || tick - this.lastTick > 8
-      const { trail: prog } = this.progs
-      const next = trail[1 - this.trailIdx]
-      this.pass(prog, next, { cur: this.src, prev: trail[this.trailIdx].tex })
-      gl.uniform1f(prog.u.decay, p.trailLength)
-      gl.uniform1f(prog.u.mode, p.trailMode)
-      gl.uniform1f(prog.u.zoom, p.trailZoom)
-      gl.uniform1f(prog.u.smear, p.trailSmear)
-      gl.uniform1f(prog.u.hueStep, p.trailHue)
-      gl.uniform1f(prog.u.reset, reset ? 1 : 0)
-      gl.uniform2f(prog.u.drift, p.trailDriftX * 0.02, p.trailDriftY * 0.02)
-      gl.uniform2f(prog.u.texel, 1 / this.w, 1 / this.h)
-      this.draw()
-      this.trailIdx = 1 - this.trailIdx
-      this.lastTick = tick
-    }
-    this.blur(trail[this.trailIdx].tex, sigma, p, time, 0)
-    // hardness 0: contrast curve only, no blob mask
-    this.shape(this.b.tex, this.a, { ...p, hardness: 0 }, 1)
-    return this.a.tex
-  }
-
+  /** Forget every style's accumulated frames (new video, seek, style change). */
   resetHistory() {
-    this.haveHistory = false
-    this.lastTick = -1
+    for (const rt of Object.values(this.runtimes)) rt.reset()
   }
 }

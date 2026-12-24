@@ -1,6 +1,7 @@
 import { ScrollArea } from '@base-ui/react/scroll-area'
 import { useRef, useState, type RefObject } from 'react'
-import { controlsFor, STYLE_DEFAULTS, STYLES, type EffectParams, type Style } from '../effect/params'
+import type { EffectParams, Style } from '../effect/params'
+import { STYLES, styleDef } from '../effect/styles'
 import { ColorPicker } from './ColorPicker'
 import { ExportTab } from './ExportTab'
 import { PresetsTab } from './PresetsTab'
@@ -26,15 +27,15 @@ interface Props {
 
 export function ControlsPanel({ params, onChange, presets, file, videoRef }: Props) {
   const { t } = useT()
-  const visible = controlsFor(params.style)
+  const visible = styleDef(params.style).controls
   const groups = [...new Set(visible.map((c) => c.group))]
-  const defaults = STYLE_DEFAULTS[params.style]
+  const defaults = styleDef(params.style).defaults
   // remembers each style's last settings so flipping styles doesn't lose tweaks
   const memory = useRef<Partial<Record<Style, EffectParams>>>({})
   const switchStyle = (s: Style) => {
     if (s === params.style) return
     memory.current[params.style] = params
-    onChange(memory.current[s] ?? STYLE_DEFAULTS[s])
+    onChange(memory.current[s] ?? styleDef(s).defaults)
   }
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [tab, setTab] = useState<'controls' | 'presets' | 'export'>('controls')

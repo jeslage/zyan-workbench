@@ -1,5 +1,6 @@
 import type { EffectParams } from './params'
 import { ZyanRenderer } from './renderer'
+import { styleDef } from './styles'
 
 const W = 192
 const H = 120
@@ -92,8 +93,7 @@ export function renderThumb(source: ThumbSource, p: EffectParams): string {
   }
   renderer.maxWidth = Infinity
   renderer.resetHistory()
-  // Trails build up over several held frames; a still image needs a few steps to show the smear.
-  const frames = p.style === 'trails' ? 10 : 1
+  const frames = styleDef(p.style).thumbFrames ?? 1
   for (let i = 0; i < frames; i++) renderer.renderSource(source.canvas, W, H, p, i / p.holdFps, i / p.holdFps)
   const url = out!.toDataURL('image/jpeg', 0.82)
   cache.set(key, url)
