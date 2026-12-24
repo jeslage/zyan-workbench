@@ -73,20 +73,14 @@ button.icon.danger:hover { color: #ff8a8a; }
 .field-row select { background: #16161a; color: #fff; border: 1px solid transparent; border-radius: 6px; padding: 7px 8px; font: inherit; font-size: 13px; }
 .field-row select:focus { outline: none; border-color: var(--accent); }
 button.primary.wide { width: 100%; padding: 9px 12px; }
-.export-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.export-row { display: flex; align-items: center; gap: 10px; background: #16161a; border-radius: 8px; padding: 8px; }
-.thumb { flex: none; width: 56px; height: 40px; border-radius: 5px; background: #0d0d0f; overflow: hidden; display: grid; place-items: center; color: #6d6d76; }
-.thumb img { width: 100%; height: 100%; object-fit: cover; }
-.export-info { flex: 1; min-width: 0; }
 .export-name { font-size: 13px; color: #e6e6ec; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .export-meta { font-size: 11px; color: #6d6d76; margin-top: 2px; }
 .export-error { font-size: 12px; color: #ff8a8a; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-status { margin-top: 12px; background: #16161a; border-radius: 8px; padding: 10px; }
+.export-buttons { display: flex; gap: 6px; margin-top: 8px; }
+.export-buttons button { flex: none; padding: 5px 10px; font-size: 12px; }
 .bar-track { height: 3px; border-radius: 2px; background: #26262c; margin-top: 6px; overflow: hidden; }
 .bar-track div { height: 100%; background: var(--accent); transition: width .3s; }
-.export-actions { display: flex; align-items: center; }
-a.icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: #8a8a93; text-decoration: none; }
-a.icon:hover { background: #26262c; color: #fff; }
-.export-tab code { background: #26262c; padding: 1px 4px; border-radius: 4px; }
 .transport { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #0d0d0fe6; backdrop-filter: blur(8px); color: #e6e6ec; }
 .tbtn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: #a4a4ad; cursor: pointer; }
 .tbtn:hover { background: #1f1f25; color: #fff; }

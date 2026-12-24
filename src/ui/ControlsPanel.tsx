@@ -5,7 +5,7 @@ import { ExportTab } from './ExportTab'
 import { PresetsTab } from './PresetsTab'
 import { LANGS, useT } from '../i18n'
 import { Slider } from './Slider'
-import { useExports } from './useExports'
+import { useExport } from './useExports'
 import { usePresets } from './usePresets'
 
 /** The straight blend of two #rrggbb colours, i.e. what an automatic midtone renders as. */
@@ -35,7 +35,7 @@ export function ControlsPanel({ params, onChange, presets, file }: Props) {
   }
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [tab, setTab] = useState<'controls' | 'presets' | 'export'>('controls')
-  const exports = useExports()
+  const exp = useExport()
   const { presets: custom, save, remove, rename, exists } = usePresets()
   const [toast, setToast] = useState('')
   const flash = (m: string) => {
@@ -45,7 +45,7 @@ export function ControlsPanel({ params, onChange, presets, file }: Props) {
   const tabLabel = (id: 'controls' | 'presets' | 'export') =>
     id === 'controls' ? t('tab.controls')
       : id === 'presets' ? `${t('tab.presets')}${custom.length ? ` · ${custom.length}` : ''}`
-      : `${t('tab.export')}${exports.activeProgress !== null ? ` · ${Math.round(exports.activeProgress * 100)}%` : ''}`
+      : `${t('tab.export')}${exp.progress !== null ? ` · ${Math.round(exp.progress * 100)}%` : ''}`
   return (
     <aside className="panel">
       <div className="tabs" role="tablist">
@@ -113,7 +113,7 @@ export function ControlsPanel({ params, onChange, presets, file }: Props) {
         />
       )}
 
-      {tab === 'export' && <ExportTab file={file} params={params} exports={exports} onNotify={flash} />}
+      {tab === 'export' && <ExportTab file={file} params={params} exp={exp} onNotify={flash} />}
 
       {tab === 'controls' && groups.map((g) => (
         <section key={g} className="group">
