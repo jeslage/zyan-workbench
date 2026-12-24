@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState, type RefObject } from 'react'
 import { STYLES, type EffectParams } from '../effect/params'
+import { renderThumb, thumbSource } from '../effect/thumbs'
 import { useT } from '../i18n'
 import type { SavedPreset } from './usePresets'
 
@@ -13,12 +14,35 @@ interface Props {
   onRename: (name: string, to: string) => boolean
   exists: (name: string) => boolean
   onNotify: (msg: string) => void
+  /** The loaded video; its current frame is what the thumbnails show (a built-in scene when there is none). */
+  videoRef: RefObject<HTMLVideoElement | null>
+  fileKey: string
 }
 
 const same = (a: EffectParams, b: EffectParams) => (Object.keys(a) as (keyof EffectParams)[]).every((k) => a[k] === b[k])
 
-export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, onRename, exists, onNotify }: Props) {
+export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, onRename, exists, onNotify, videoRef, fileKey }: Props) {
   const { t } = useT()
+  const source = useMemo(() => thumbSource(videoRef.current, fileKey), [videoRef, fileKey])
+  const [thumbs, setThumbs] = useState<Record<string, string>>({})
+  const entries = useMemo(
+    () => [...custom.map((c) => ['c:' + c.name, c.params] as const), ...Object.entries(builtIn).map(([n, p]) => ['b:' + n, p] as const)],
+    [custom, builtIn],
+  )
+  // one preset per tick keeps the tab responsive while the thumbnails fill in
+  useEffect(() => {
+    let stop = false
+    void (async () => {
+      for (const [id, p] of entries) {
+        if (stop) return
+        const url = renderThumb(source, p)
+        setThumbs((m) => (m[id] === url ? m : { ...m, [id]: url }))
+        await new Promise((r) => setTimeout(r, 0))
+      }
+    })()
+    return () => { stop = true }
+  }, [entries, source])
+  const thumb = (id: string) => <span className="preset-thumb">{thumbs[id] && <img src={thumbs[id]} alt="" />}</span>
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -67,7 +91,7 @@ export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, 
                   onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditing(null) }}
                 />
               ) : (
-                <button className="preset-name" onClick={() => onLoad(p.params)} title={t('presets.load')}>{p.name}</button>
+                <button className="preset-name" onClick={() => onLoad(p.params)} title={t('presets.load')}>{thumb('c:' + p.name)}<span className="preset-label">{p.name}</span></button>
               )}
               {editing !== p.name && <span className="style-tag">{t(`style.${p.params.style}`)}</span>}
               <button className="icon" title={t('presets.overwrite')} aria-label={t('presets.overwriteAria', { name: p.name })}
@@ -87,7 +111,7 @@ export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, 
           <ul className="preset-list">
             {Object.entries(builtIn).filter(([, p]) => p.style === st.id).map(([n, p]) => (
               <li key={n} className={same(p, params) ? 'active' : ''}>
-                <button className="preset-name" onClick={() => onLoad(p)}>{t(`preset.${n}`)}</button>
+                <button className="preset-name" onClick={() => onLoad(p)}>{thumb('b:' + n)}<span className="preset-label">{t(`preset.${n}`)}</span></button>
               </li>
             ))}
           </ul>

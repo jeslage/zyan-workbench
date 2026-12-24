@@ -115,7 +115,7 @@ export default function App() {
         {error && <p className="error">{error.includes('WebGL2 not supported') ? t('error.webgl') : error}</p>}
         {src && <TransportBar videoRef={videoRef} compare={compare} onCompare={setCompare} onFile={onFile} />}
       </main>
-      <ControlsPanel params={params} onChange={setParams} presets={PRESETS} file={file} />
+      <ControlsPanel params={params} onChange={setParams} presets={PRESETS} file={file} videoRef={videoRef} />
     </div>
   )
 }
