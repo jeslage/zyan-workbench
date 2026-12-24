@@ -16,6 +16,9 @@ async function createWindow(port: number) {
     minHeight: 600,
     backgroundColor: '#1c1c1f',
     title: 'zyan',
+    // No title bar: the traffic lights float over the page, and the strip in index.css makes the top edge draggable.
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 14, y: 8 },
     webPreferences: { preload: join(app.getAppPath(), 'electron-dist', 'preload.cjs'), sandbox: true, contextIsolation: true },
   })
   win.webContents.setWindowOpenHandler(({ url }) => {

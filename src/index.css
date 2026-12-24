@@ -5,6 +5,8 @@ body { background: var(--panel); color: #eee; }
 .app { display: grid; grid-template-columns: 1fr 320px; height: 100%; }
 .stage { position: relative; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .stage { padding-bottom: 56px; }
+/* Drag handle for the frameless window (also keeps clicks off the traffic lights). */
+.stage::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 24px; -webkit-app-region: drag; z-index: 5; }
 .viewport { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 40px #0008; }
 .canvas { display: block; width: 100%; height: 100%; }
 .hidden { display: none; }
