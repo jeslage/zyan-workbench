@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react'
-import { STYLES, type EffectParams } from '../effect/params'
+import type { EffectParams } from '../effect/params'
 import { renderThumb, thumbSource } from '../effect/thumbs'
 import { useT } from '../i18n'
 import type { SavedPreset } from './usePresets'
@@ -105,18 +105,15 @@ export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, 
         </ul>
       )}
 
-      {STYLES.map((st) => (
-        <div key={st.id}>
-          <h3 className="list-title">{t('presets.builtIn', { style: t(`style.${st.id}`) })}</h3>
-          <ul className="preset-list">
-            {Object.entries(builtIn).filter(([, p]) => p.style === st.id).map(([n, p]) => (
-              <li key={n} className={same(p, params) ? 'active' : ''}>
-                <button className="preset-name" onClick={() => onLoad(p)}>{thumb('b:' + n)}<span className="preset-label">{t(`preset.${n}`)}</span></button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      <h3 className="list-title">{t('presets.builtInTitle')}</h3>
+      <ul className="preset-list">
+        {Object.entries(builtIn).map(([n, p]) => (
+          <li key={n} className={same(p, params) ? 'active' : ''}>
+            <button className="preset-name" onClick={() => onLoad(p)}>{thumb('b:' + n)}<span className="preset-label">{t(`preset.${n}`)}</span></button>
+            <span className="style-tag">{t(`style.${p.style}`)}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
