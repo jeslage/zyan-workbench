@@ -7,8 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "desktop": "npm run build && node scripts/build-electron.mjs && node scripts/brand-electron.mjs && electron .",
-    "desktop:dev": "node scripts/build-electron.mjs && node scripts/brand-electron.mjs && concurrently -k -n web,app \"vite --port 5173 --strictPort\" \"ZYAN_DEV_URL=http://localhost:5173 ZYAN_API_PORT=8789 electron .\"",
+    "desktop": "npm run build && node scripts/build-electron.mjs && node scripts/electron.mjs",
+    "desktop:dev": "node scripts/build-electron.mjs && concurrently -k -n web,app \"vite --port 5173 --strictPort\" \"ZYAN_DEV_URL=http://localhost:5173 ZYAN_API_PORT=8789 node scripts/electron.mjs\"",
     "desktop:build": "npm run build && node scripts/build-electron.mjs && electron-builder --mac --arm64"
   },
   "dependencies": {
