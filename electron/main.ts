@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { openPage } from './export-window.ts'
 import { startServer, type ServerHandle } from '../server/index.ts'
 
+// One data folder for the packaged app and for runs from source (the default would follow the package name).
+app.setPath('userData', process.env.ZYAN_USER_DATA ?? join(app.getPath('appData'), 'zyan'))
+
 const devUrl = process.env.ZYAN_DEV_URL
+/** The persisted stores of src/storage.ts, as human-readable JSON files. */
+const STORE_FILES: Record<string, string> = { presets: 'presets.json', settings: 'settings.json', recentColors: 'recent-colors.json' }
+const storePath = (name: unknown) => (typeof name === 'string' && name in STORE_FILES ? join(app.getPath('userData'), 'data', STORE_FILES[name]) : null)
 const token = randomUUID()
 let server: ServerHandle | null = null
 
@@ -63,6 +70,26 @@ else {
       openPage,
     })
 
+    ipcMain.on('storage:read', (e, name) => {
+      const file = storePath(name)
+      try {
+        e.returnValue = file ? readFileSync(file, 'utf8') : null
+      } catch {
+        e.returnValue = null // not written yet
+      }
+    })
+    ipcMain.on('storage:write', (e, name, text) => {
+      const file = storePath(name)
+      try {
+        if (!file || typeof text !== 'string' || text.length > 5_000_000) throw new Error('rejected')
+        mkdirSync(join(file, '..'), { recursive: true })
+        writeFileSync(`${file}.tmp`, text) // write + rename so a crash can't leave a half-written file
+        renameSync(`${file}.tmp`, file)
+        e.returnValue = true
+      } catch {
+        e.returnValue = false
+      }
+    })
     ipcMain.handle('export:chooseDest', async (e, defaultName: unknown) => {
       const base = typeof defaultName === 'string' ? defaultName.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_') : ''
       const opts = { defaultPath: join(app.getPath('downloads'), `${base || 'video'}-zyan.mp4`), filters: [{ name: 'MP4 video', extensions: ['mp4'] }] }

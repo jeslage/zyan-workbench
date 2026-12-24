@@ -1,18 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { de } from './de'
 import { en } from './en'
+import { readStore, writeStore } from '../storage'
 
 export type Lang = 'en' | 'de'
 export const LANGS: Lang[] = ['en', 'de']
 
 const dicts: Record<Lang, Record<string, string>> = { en, de }
-const STORAGE_KEY = 'zyan.lang'
 
 function initialLang(): Lang {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
+    const text = readStore('settings') ?? ''
+    // the file holds {"lang": "de"}; before files existed the legacy value was the bare code
+    const saved = text.startsWith('{') ? JSON.parse(text).lang : text
     if (saved === 'en' || saved === 'de') return saved
-  } catch { /* storage unavailable */ }
+  } catch { /* unreadable settings */ }
   return navigator.language?.toLowerCase().startsWith('de') ? 'de' : 'en'
 }
 
@@ -36,7 +38,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l)
-    try { localStorage.setItem(STORAGE_KEY, l) } catch { /* storage unavailable */ }
+    writeStore('settings', JSON.stringify({ lang: l }, null, 2))
   }, [])
 
   const value = useMemo<I18n>(

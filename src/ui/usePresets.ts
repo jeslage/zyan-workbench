@@ -1,13 +1,12 @@
 import { useCallback, useState } from 'react'
 import { ZYAN_DEFAULTS, type EffectParams } from '../effect/params'
-
-const KEY = 'zyan.presets.v1'
+import { readStore, writeStore } from '../storage'
 
 export interface SavedPreset { name: string; params: EffectParams }
 
 function load(): SavedPreset[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]')
+    const raw = JSON.parse(readStore('presets') ?? '[]')
     if (!Array.isArray(raw)) return []
     // Merge with defaults so presets saved before a control was added still load.
     return raw
@@ -19,12 +18,7 @@ function load(): SavedPreset[] {
 }
 
 function persist(list: SavedPreset[]) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(list))
-    return true
-  } catch {
-    return false
-  }
+  return writeStore('presets', JSON.stringify(list, null, 2))
 }
 
 export function usePresets() {
