@@ -1,12 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { build } from 'esbuild'
 import ffmpegStatic from 'ffmpeg-static'
 import type { EffectParams } from '../src/effect/params.ts'
-import { getBrowser } from './chrome.ts'
 
 // ffmpeg-static's CJS typings don't resolve under nodenext; the default export is the binary path.
-export const ffmpegPath = ffmpegStatic as unknown as string | null
+// In a packaged app it points inside app.asar, where a binary can't be executed, so use the unpacked copy.
+export const ffmpegPath = (ffmpegStatic as unknown as string | null)?.replace('app.asar', 'app.asar.unpacked') ?? null
 
 export interface GlJob {
   params: EffectParams
@@ -23,16 +22,6 @@ export interface GlJob {
   closed: boolean
   kill: () => void
 }
-
-let pageBundle: Promise<string> | null = null
-export const getPageBundle = () =>
-  (pageBundle ??= build({
-    entryPoints: [new URL('../src/render-page.ts', import.meta.url).pathname],
-    bundle: true,
-    format: 'iife',
-    write: false,
-    target: 'chrome110',
-  }).then((r) => r.outputFiles[0].text))
 
 /** Probe output frame size, fps and duration with ffmpeg (it prints stream info then exits non-zero). */
 export function probe(input: string, height: number): Promise<{ width: number; height: number; fps: number; duration: number }> {
@@ -80,7 +69,7 @@ export function startGlJob(opts: {
     '-vf', 'vflip', // GL readPixels returns the bottom row first
     '-map', '0:v:0', '-map', '1:a:0?', '-shortest',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', opts.output,
+    '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-f', 'mp4', opts.output,
   ])
 
   let errLog = ''
@@ -125,11 +114,4 @@ export function nextFrame(job: GlJob): Promise<Buffer | null> {
     s.on('close', tryRead)
     tryRead()
   })
-}
-
-export async function openPage(id: string, port: number) {
-  const browser = await getBrowser()
-  const page = await browser.newPage()
-  await page.goto(`http://localhost:${port}/api/render-page?job=${id}`)
-  return page
 }

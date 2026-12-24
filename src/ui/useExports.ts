@@ -1,35 +1,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { EffectParams } from '../effect/params'
 
-export interface ExportItem {
-  id: string
-  name: string
-  createdAt: number
-  status: 'queued' | 'running' | 'done' | 'error'
-  /** 1-based place in the waiting line, while status is 'queued'. */
-  queuePosition?: number
+export interface ExportState {
+  status: 'idle' | 'running' | 'done' | 'error'
   progress: number
   error?: string
-  engine: 'webgl' | 'ffmpeg-filters'
-  style: EffectParams['style']
-  height: number
-  fps: number
-  size: number
-  thumb: boolean
+  /** Source file name. */
+  name: string
+  outputPath: string
 }
 
-export function useExports() {
-  const [items, setItems] = useState<ExportItem[]>([])
-  const [offline, setOffline] = useState(false)
+const IDLE: ExportState = { status: 'idle', progress: 0, name: '', outputPath: '' }
+
+export function useExport() {
+  const [state, setState] = useState<ExportState>(IDLE)
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/exports')
-      if (!res.ok) throw new Error(String(res.status))
-      setItems(await res.json())
-      setOffline(false)
+      const res = await fetch('/api/export')
+      if (res.ok) setState({ ...IDLE, ...(await res.json()) })
     } catch {
-      setOffline(true)
+      /* the server lives in the app itself; a failed poll just retries */
     }
   }, [])
 
@@ -37,23 +28,23 @@ export function useExports() {
     void refresh()
   }, [refresh])
 
-  // Poll for progress only while something is rendering.
-  const running = items.some((i) => i.status === 'running' || i.status === 'queued')
+  const running = state.status === 'running'
   useEffect(() => {
     if (!running) return
-    const t = setInterval(refresh, 800)
+    const t = setInterval(refresh, 500)
     return () => clearInterval(t)
   }, [running, refresh])
 
-  /** Resolves to an error message, or null on success. */
+  /** Asks where to save, then renders there. Resolves to an error message, or null on success or cancel. */
   const start = async (file: File, params: EffectParams, opts: { height: number; fps: number }) => {
     try {
-      const body = new FormData()
-      body.append('video', file)
-      body.append('params', JSON.stringify(params))
-      body.append('height', String(opts.height))
-      body.append('fps', String(opts.fps))
-      const res = await fetch('/api/render', { method: 'POST', body })
+      const outputPath = await window.zyan.chooseExportPath(file.name)
+      if (!outputPath) return null
+      const res = await fetch('/api/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inputPath: window.zyan.pathForFile(file), outputPath, params, height: opts.height, fps: opts.fps }),
+      })
       if (!res.ok) return (await res.json().catch(() => null))?.error ?? `Server returned ${res.status}`
       await refresh()
       return null
@@ -62,11 +53,11 @@ export function useExports() {
     }
   }
 
-  const remove = async (id: string) => {
-    await fetch(`/api/exports/${id}`, { method: 'DELETE' }).catch(() => {})
-    await refresh()
+  /** Cancels a running export, or clears a finished one. */
+  const dismiss = async () => {
+    await fetch('/api/export', { method: 'DELETE' }).catch(() => {})
+    setState(IDLE)
   }
 
-  const active = items.find((i) => i.status === 'running')
-  return { items, offline, start, remove, activeProgress: active?.progress ?? null }
+  return { state, start, dismiss, progress: running ? state.progress : null }
 }

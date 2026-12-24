@@ -1,32 +1,22 @@
-# React + TypeScript + Vite
+# Zyan Video Generator
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A macOS desktop app that restyles videos into soft, gooey "zyan" blobs (or cyanotype-style trails). The preview and the export run the same WebGL renderer, so the file you save looks like what you see.
 
-Currently, two official plugins are available:
+## Run
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm install
+npm run desktop:dev   # Vite + Electron with hot reload
+npm run desktop       # build the frontend and run the app
+npm run desktop:build # unsigned arm64 .dmg in release/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Exporting asks where to save the MP4 and renders straight into that file; nothing is kept in an app library. The source video is read from where it is, not copied.
+
+The `.dmg` is not code-signed. The first time, right-click the app and choose Open.
+
+## How it works
+
+- `src/` — React UI and the WebGL2 effect (`src/effect/`).
+- `electron/` — the desktop shell. A hidden window runs `src/render-page.ts` to render export frames on the GPU.
+- `server/` — a local-only Express server (127.0.0.1, token-protected) that decodes frames with ffmpeg, hands them to the hidden window, and encodes the result.
