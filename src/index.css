@@ -6,7 +6,7 @@ body { background: var(--panel); color: #eee; }
 /* Drag handle over the gap above the floating panel (the stage has its own, see .stage::before). */
 .app::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 12px; -webkit-app-region: drag; }
 .stage { position: relative; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.stage { padding-bottom: 68px; } /* the 56px transport bar plus its 12px margin */
+.stage.has-video { padding-bottom: 68px; } /* room for the 56px transport bar plus its 12px margin */
 /* Drag handle for the frameless window (also keeps clicks off the traffic lights). */
 .stage::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 24px; -webkit-app-region: drag; z-index: 5; }
 .viewport { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 40px #0008; }

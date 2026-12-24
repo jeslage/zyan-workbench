@@ -82,7 +82,7 @@ export default function App() {
     <div className="app">
       <main
         ref={stageRef}
-        className="stage"
+        className={src ? "stage has-video" : "stage"}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault()
