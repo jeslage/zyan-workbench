@@ -1,4 +1,4 @@
-# Zyan Video Generator
+# zyan
 
 A macOS desktop app that restyles videos into soft, gooey "zyan" blobs (or cyanotype-style trails). The preview and the export run the same WebGL renderer, so the file you save looks like what you see.
 
@@ -13,7 +13,7 @@ npm run desktop:build # unsigned arm64 .dmg in release/
 
 Exporting asks where to save the MP4 and renders straight into that file; nothing is kept in an app library. The source video is read from where it is, not copied.
 
-The `.dmg` is not code-signed. The first time, right-click the app and choose Open.
+The app is called zyan. The `.dmg` is not code-signed. The first time, right-click the app and choose Open.
 
 ## How it works
 

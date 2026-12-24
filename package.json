@@ -36,7 +36,7 @@
   "author": "Convoy Interactive",
   "build": {
     "appId": "com.convoyinteractive.zyan",
-    "productName": "Zyan Video Generator",
+    "productName": "zyan",
     "directories": {
       "output": "release"
     },
