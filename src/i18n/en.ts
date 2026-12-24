@@ -70,7 +70,7 @@ export const en = {
   "presets.delete": "Delete",
   "presets.deleteAria": "Delete {name}",
   "presets.deleteConfirm": "Delete preset “{name}”?",
-  "presets.builtIn": "Built-in · {style}",
+  "presets.builtInTitle": "Built-in",
   "export.new": "New export",
   "export.resolution": "Resolution",
   "export.fps": "Frame rate",

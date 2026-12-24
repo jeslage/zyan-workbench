@@ -71,7 +71,7 @@ export const de: Record<keyof typeof en, string> = {
   "presets.delete": "Löschen",
   "presets.deleteAria": "{name} löschen",
   "presets.deleteConfirm": "Preset „{name}“ löschen?",
-  "presets.builtIn": "Mitgeliefert · {style}",
+  "presets.builtInTitle": "Mitgeliefert",
   "export.new": "Neuer Export",
   "export.resolution": "Auflösung",
   "export.fps": "Bildrate",
