@@ -15,7 +15,7 @@ async function createWindow(port: number) {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#1c1c1f',
-    title: 'Zyan Video Generator',
+    title: 'zyan',
     webPreferences: { preload: join(app.getAppPath(), 'electron-dist', 'preload.cjs'), sandbox: true, contextIsolation: true },
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -42,6 +42,8 @@ else {
   })
 
   app.whenReady().then(async () => {
+    // Packaged builds get build/icon.icns from electron-builder; running from source needs the Dock icon set by hand.
+    if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
     // Only this app knows the token, so pages open in a browser can't talk to the local server.
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, cb) => {
       const { hostname } = new URL(details.url)
