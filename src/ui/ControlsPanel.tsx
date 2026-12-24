@@ -4,7 +4,8 @@ import { controlsFor, STYLE_DEFAULTS, STYLES, type EffectParams, type Style } fr
 import { ColorPicker } from './ColorPicker'
 import { ExportTab } from './ExportTab'
 import { PresetsTab } from './PresetsTab'
-import { LANGS, useT } from '../i18n'
+import { useT } from '../i18n'
+import { SettingsDialog } from './SettingsDialog'
 import { Slider } from './Slider'
 import { useExport } from './useExports'
 import { usePresets } from './usePresets'
@@ -24,7 +25,7 @@ interface Props {
 }
 
 export function ControlsPanel({ params, onChange, presets, file, videoRef }: Props) {
-  const { t, lang, setLang } = useT()
+  const { t } = useT()
   const visible = controlsFor(params.style)
   const groups = [...new Set(visible.map((c) => c.group))]
   const defaults = STYLE_DEFAULTS[params.style]
@@ -57,13 +58,7 @@ export function ControlsPanel({ params, onChange, presets, file, videoRef }: Pro
               {tabLabel(id)}
             </button>
           ))}
-          <div className="lang-switch" role="group" aria-label={t('lang.label')}>
-            {LANGS.map((l) => (
-              <button key={l} className={lang === l ? 'on' : ''} aria-pressed={lang === l} onClick={() => setLang(l)}>
-                {l.toUpperCase()}
-              </button>
-            ))}
-          </div>
+          <SettingsDialog />
         </div>
 
         {tab === 'controls' && (
