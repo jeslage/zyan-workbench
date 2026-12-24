@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ZyanRenderer } from './effect/renderer'
-import { PRESETS, ZYAN_DEFAULTS, type EffectParams } from './effect/params'
+import { ZYAN_DEFAULTS, type EffectParams } from './effect/params'
+import { PRESETS } from './effect/styles'
 import { useT } from './i18n'
 import { CompareOverlay } from './ui/CompareOverlay'
 import { ControlsPanel } from './ui/ControlsPanel'
