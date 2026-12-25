@@ -5,7 +5,7 @@ interface Props {
   videoRef: RefObject<HTMLVideoElement | null>
   compare: boolean
   onCompare: (on: boolean) => void
-  onFile: (f: File | undefined) => void
+  onPick: () => void
 }
 
 const fmt = (t: number) => {
@@ -24,7 +24,7 @@ const Loop = () => <svg {...I}><path d="M17 3l3 3-3 3" /><path d="M4 11V9a3 3 0 
 const Split = () => <svg {...I}><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M12 4.5v15" /><path d="M7 12h2M15 12h2" /></svg>
 const Upload = () => <svg {...I}><path d="M12 15V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" /></svg>
 
-export function TransportBar({ videoRef, compare, onCompare, onFile }: Props) {
+export function TransportBar({ videoRef, compare, onCompare, onPick }: Props) {
   const { t } = useT()
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -114,10 +114,9 @@ export function TransportBar({ videoRef, compare, onCompare, onFile }: Props) {
       <button className={compare ? 'tbtn on' : 'tbtn'} onClick={() => onCompare(!compare)} title={t('tr.compare')} aria-label={t('tr.compare')} aria-pressed={compare}>
         <Split />
       </button>
-      <label className="tbtn" title={t('tr.replace')} aria-label={t('tr.replace')}>
+      <button className="tbtn" onClick={onPick} title={t('tr.replace')} aria-label={t('tr.replace')}>
         <Upload />
-        <input type="file" accept="video/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = '' }} />
-      </label>
+      </button>
     </div>
   )
 }

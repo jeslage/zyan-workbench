@@ -3,6 +3,7 @@ import { ZyanRenderer } from './effect/renderer'
 import { ZYAN_DEFAULTS, type EffectParams } from './effect/params'
 import { PRESETS } from './effect/styles'
 import { useT } from './i18n'
+import { onVideoDrop, pickVideo, videoUrl, type SourceFile } from './native'
 import { CompareOverlay } from './ui/CompareOverlay'
 import { ControlsPanel } from './ui/ControlsPanel'
 import { TransportBar } from './ui/TransportBar'
@@ -20,8 +21,7 @@ export default function App() {
   const paramsRef = useRef<EffectParams>(ZYAN_DEFAULTS)
   const splitRef = useRef(0)
   const [params, setParams] = useState<EffectParams>(ZYAN_DEFAULTS)
-  const [src, setSrc] = useState<string | null>(null)
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<SourceFile | null>(null)
   const [compare, setCompare] = useState(false)
   const [split, setSplit] = useState(0.5)
   const [error, setError] = useState<string | null>(null)
@@ -71,28 +71,38 @@ export default function App() {
   const boxW = Math.min(availW, availH * aspect)
   const box = { width: Math.floor(boxW), height: Math.floor(boxW / aspect) }
 
-  const onFile = (f: File | undefined) => {
+  const src = file ? videoUrl(file) : null
+
+  const onFile = useCallback((f: SourceFile | null) => {
     if (!f) return
-    if (src) URL.revokeObjectURL(src)
-    setSrc(URL.createObjectURL(f))
     setFile(f)
     rendererRef.current?.resetHistory()
-  }
+  }, [])
+  const pick = useCallback(() => void pickVideo().then(onFile).catch((e) => setError(String(e))), [onFile])
+
+  // Dropped files arrive as native drag-drop events (they carry real paths, which the export needs).
+  useEffect(() => {
+    let stop = false
+    let unlisten: (() => void) | undefined
+    void onVideoDrop(onFile).then((u) => (stop ? u() : (unlisten = u)))
+    return () => {
+      stop = true
+      unlisten?.()
+    }
+  }, [onFile])
 
   return (
     <div className="app">
+      <div className="drag" data-tauri-drag-region />
       <main
         ref={stageRef}
         className={src ? "stage has-video" : "stage"}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault()
-          onFile(e.dataTransfer.files[0])
-        }}
       >
+        <div className="drag" data-tauri-drag-region />
         <video
           ref={videoRef}
           src={src ?? undefined}
+          crossOrigin="anonymous"
           loop
           muted
           playsInline
@@ -108,13 +118,12 @@ export default function App() {
           {src && compare && <CompareOverlay split={split} onChange={setSplit} />}
         </div>
         {!src && (
-          <label className="drop">
+          <div className="drop" role="button" tabIndex={0} onClick={pick} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && pick()}>
             <span>{t('app.drop')}</span>
-            <input type="file" accept="video/*" onChange={(e) => onFile(e.target.files?.[0])} />
-          </label>
+          </div>
         )}
         {error && <p className="error">{error.includes('WebGL2 not supported') ? t('error.webgl') : error}</p>}
-        {src && <TransportBar videoRef={videoRef} compare={compare} onCompare={setCompare} onFile={onFile} />}
+        {src && <TransportBar videoRef={videoRef} compare={compare} onCompare={setCompare} onPick={pick} />}
       </main>
       <ControlsPanel params={params} onChange={setParams} presets={PRESETS} file={file} videoRef={videoRef} />
     </div>

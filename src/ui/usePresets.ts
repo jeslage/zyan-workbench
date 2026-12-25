@@ -30,16 +30,18 @@ export function usePresets() {
   }, [])
 
   /** Saves under `name`, replacing an existing preset with the same name (case-insensitive). */
+  /** Resolves to false when the preset could not be written to disk (it still lives for this session). */
   const save = (name: string, params: EffectParams) => {
     const n = name.trim()
     const rest = presets.filter((p) => p.name.toLowerCase() !== n.toLowerCase())
     return update([...rest, { name: n, params }])
   }
-  const remove = (name: string) => update(presets.filter((p) => p.name !== name))
+  const remove = (name: string) => void update(presets.filter((p) => p.name !== name))
   const rename = (name: string, to: string) => {
     const n = to.trim()
     if (!n || presets.some((p) => p.name !== name && p.name.toLowerCase() === n.toLowerCase())) return false
-    return update(presets.map((p) => (p.name === name ? { ...p, name: n } : p)))
+    void update(presets.map((p) => (p.name === name ? { ...p, name: n } : p)))
+    return true
   }
   const exists = (name: string) => presets.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())
 

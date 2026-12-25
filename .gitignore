@@ -24,6 +24,10 @@ dist-ssr
 *.sw?
 
 data
-electron-dist
 release
-.dev
+
+src-tauri/target
+src-tauri/gen
+src-tauri/binaries
+
+spike-gpui/target

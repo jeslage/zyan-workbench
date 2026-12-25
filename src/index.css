@@ -3,17 +3,18 @@
 html, body, #root { margin: 0; height: 100%; }
 body { background: var(--panel); color: #eee; }
 .app { position: relative; display: grid; grid-template-columns: 1fr 332px; height: 100%; background: var(--bg); }
-/* Drag handle over the gap above the floating panel (the stage has its own, see .stage::before). */
-.app::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 12px; -webkit-app-region: drag; }
+/* Drag handle over the gap above the floating panel (the stage has its own, see .stage > .drag). Real elements with
+   data-tauri-drag-region: WKWebView has no -webkit-app-region. */
+.app > .drag { position: absolute; top: 0; left: 0; right: 0; height: 12px; }
 .stage { position: relative; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .stage.has-video { padding-bottom: 68px; } /* room for the 56px transport bar plus its 12px margin */
 /* Drag handle for the frameless window (also keeps clicks off the traffic lights). */
-.stage::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 24px; -webkit-app-region: drag; z-index: 5; }
+.stage > .drag { position: absolute; top: 0; left: 0; right: 0; height: 24px; z-index: 5; }
 .viewport { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 40px #0008; }
 .canvas { display: block; width: 100%; height: 100%; }
 .hidden { display: none; }
 .drop { display: flex; flex-direction: column; align-items: center; gap: 12px; cursor: pointer; color: #8a8a93; }
-.drop input, .file input { display: none; }
+.file input { display: none; }
 button, .file { background: #222; color: #eee; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 button:hover, .file:hover { background: #333; }
 .panel { position: relative; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: 12px 12px 12px 0; border: 1px solid var(--line); border-radius: 14px; background: #0d0d0f; --accent: #7b8cff; }

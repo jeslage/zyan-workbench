@@ -47,13 +47,13 @@ Not built yet, ideas only:
 
 ## Running it
 
-Requires macOS on Apple Silicon and Node 22 or newer.
+Requires macOS on Apple Silicon, Node 22 or newer and a Rust toolchain ([rustup](https://rustup.rs)).
 
 ```sh
 npm install
 npm run desktop:dev    # hot reload while developing
 npm run desktop        # build the frontend and run the app
-npm run desktop:build  # unsigned .dmg in release/
+npm run desktop:build  # unsigned .dmg in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/
 ```
 
 The `.dmg` is not code-signed. The first time, right-click the app and choose Open.

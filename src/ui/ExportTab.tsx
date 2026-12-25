@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import type { EffectParams } from '../effect/params'
 import { useT } from '../i18n'
+import { showInFolder, type SourceFile } from '../native'
 import type { useExport } from './useExports'
 
 interface Props {
-  file: File | null
+  file: SourceFile | null
   params: EffectParams
   exp: ReturnType<typeof useExport>
   onNotify: (msg: string) => void
@@ -66,7 +67,7 @@ export function ExportTab({ file, params, exp, onNotify }: Props) {
             </div>
           )}
           <div className="export-buttons">
-            {state.status === 'done' && <button onClick={() => void window.zyan.showInFolder(state.outputPath)}>{t('export.showInFinder')}</button>}
+            {state.status === 'done' && <button onClick={() => void showInFolder(state.outputPath)}>{t('export.showInFinder')}</button>}
             <button onClick={() => void exp.dismiss()}>{running ? t('export.cancel') : t('export.dismiss')}</button>
           </div>
         </div>

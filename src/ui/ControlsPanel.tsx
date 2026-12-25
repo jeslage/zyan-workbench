@@ -6,6 +6,7 @@ import { ColorPicker } from './ColorPicker'
 import { ExportTab } from './ExportTab'
 import { PresetsTab } from './PresetsTab'
 import { useT } from '../i18n'
+import type { SourceFile } from '../native'
 import { SettingsDialog } from './SettingsDialog'
 import { Slider } from './Slider'
 import { useExport } from './useExports'
@@ -21,7 +22,7 @@ interface Props {
   params: EffectParams
   onChange: (p: EffectParams) => void
   presets: Record<string, EffectParams>
-  file: File | null
+  file: SourceFile | null
   videoRef: RefObject<HTMLVideoElement | null>
 }
 
@@ -110,7 +111,7 @@ export function ControlsPanel({ params, onChange, presets, file, videoRef }: Pro
               exists={exists}
               onNotify={flash}
               videoRef={videoRef}
-              fileKey={file ? `${file.name}:${file.size}:${file.lastModified}` : 'sample'}
+              fileKey={file ? file.path : 'sample'}
             />
           )}
 

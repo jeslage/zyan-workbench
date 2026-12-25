@@ -7,51 +7,29 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "desktop": "npm run build && node scripts/build-electron.mjs && node scripts/electron.mjs",
-    "desktop:dev": "node scripts/build-electron.mjs && concurrently -k -n web,app \"vite --port 5173 --strictPort\" \"ZYAN_DEV_URL=http://localhost:5173 ZYAN_API_PORT=8789 node scripts/electron.mjs\"",
-    "desktop:build": "npm run build && node scripts/build-electron.mjs && electron-builder --mac --arm64"
+    "ffmpeg": "node scripts/fetch-ffmpeg.mjs",
+    "desktop": "npm run ffmpeg && tauri dev",
+    "desktop:dev": "npm run ffmpeg && tauri dev",
+    "desktop:build": "npm run ffmpeg && tauri build --target aarch64-apple-darwin",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
-    "express": "^5.3.0",
-    "ffmpeg-static": "^5.3.0"
+    "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
-    "@types/express": "^5.0.6",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "concurrently": "^10.1.0",
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2",
     "oxlint": "^1.98.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "~7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "ffmpeg-static": "^5.3.0"
   },
-  "main": "electron-dist/main.cjs",
   "description": "Restyle videos into soft, gooey zyan blobs",
-  "author": "Convoy Interactive",
-  "build": {
-    "appId": "com.convoyinteractive.zyan",
-    "productName": "zyan",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "electron-dist/**",
-      "dist/**"
-    ],
-    "asarUnpack": [
-      "node_modules/ffmpeg-static/**"
-    ],
-    "mac": {
-      "category": "public.app-category.video",
-      "target": "dmg",
-      "identity": null
-    }
-  }
+  "author": "Convoy Interactive"
 }

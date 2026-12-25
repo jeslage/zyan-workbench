@@ -9,7 +9,7 @@ interface Props {
   builtIn: Record<string, EffectParams>
   custom: SavedPreset[]
   onLoad: (p: EffectParams) => void
-  onSave: (name: string) => boolean
+  onSave: (name: string) => Promise<boolean>
   onRemove: (name: string) => void
   onRename: (name: string, to: string) => boolean
   exists: (name: string) => boolean
@@ -49,9 +49,9 @@ export function PresetsTab({ params, builtIn, custom, onLoad, onSave, onRemove, 
   const trimmed = name.trim()
   const overwrite = trimmed !== '' && exists(trimmed)
 
-  const save = () => {
+  const save = async () => {
     if (!trimmed) return
-    const ok = onSave(trimmed)
+    const ok = await onSave(trimmed)
     onNotify(ok ? (overwrite ? t('presets.updated') : t('presets.saved')) : t('presets.sessionOnly'))
     setName('')
   }
