@@ -66,6 +66,15 @@ pub struct Cut {
     pub duration: Option<f64>,
 }
 
+/// How the video is encoded.
+#[derive(Clone, Copy)]
+pub enum Codec {
+    /// x264 with this constant rate factor (lower is better).
+    X264 { crf: u32 },
+    /// Apple's hardware H.264 encoder with this quality (1 to 100, higher is better).
+    VideoToolbox { quality: u32 },
+}
+
 /// Input options that cut the file to `duration` seconds starting at `start`.
 fn range_args(cut: Cut) -> Vec<String> {
     let Cut { start, duration } = cut;
@@ -96,14 +105,19 @@ pub fn spawn_decoder(input: &str, crop: Option<Rect>, target: Target, cut: Cut) 
 }
 
 /// Encodes raw RGBA frames (top row first) from stdin, plus the same stretch of the source's audio, to `output`.
-pub fn spawn_encoder(input: &str, output: &str, target: Target, cut: Cut, crf: u32) -> Result<Child, String> {
+pub fn spawn_encoder(input: &str, output: &str, target: Target, cut: Cut, codec: Codec) -> Result<Child, String> {
     let Target { width, height, fps } = target;
+    let video: Vec<String> = match codec {
+        Codec::X264 { crf } => ["-c:v", "libx264", "-preset", "medium", "-crf", &crf.to_string()].map(String::from).into(),
+        Codec::VideoToolbox { quality } => ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-q:v", &quality.to_string()].map(String::from).into(),
+    };
     Command::new(path()?)
         .args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}"), "-framerate", &fps.to_string(), "-i", "-"])
         .args(range_args(cut))
         .args(["-i", input])
         .args(["-map", "0:v:0", "-map", "1:a:0?", "-shortest"])
-        .args(["-c:v", "libx264", "-preset", "medium", "-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
+        .args(video)
+        .args(["-pix_fmt", "yuv420p"])
         .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", output])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

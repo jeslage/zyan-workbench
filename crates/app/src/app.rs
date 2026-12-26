@@ -19,7 +19,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::edit::Edit;
-use zyan_engine::export::{ExportOptions, ExportState, Exports, Quality, Status};
+use zyan_engine::export::{Encoder, ExportOptions, ExportState, Exports, Quality, Status, HARDWARE_FAILED};
 use zyan_engine::ffmpeg::{self, Frame};
 use zyan_engine::render::{Params, Renderer, Style};
 use zyan_engine::styles::{self, Group};
@@ -137,6 +137,7 @@ fn is_video(path: &Path) -> bool {
 impl Zyan {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lang = Lang::load();
+    export_encoder: Encoder,
         let params = Params::default();
         let mut sliders = HashMap::new();
         for control in styles::STYLES.iter().flat_map(|s| styles::controls(*s)) {
@@ -204,7 +205,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -699,6 +700,7 @@ impl Zyan {
                         .bg(rgb(FIELD))
                         .text_color(rgb(TEXT_SOFT))
                         .cursor_pointer()
+                    encoder: this.export_encoder,
                         .active(|s| s.opacity(0.8))
                         .hover(|s| s.bg(rgb(HOVER)))
                         .child(self.t(Key::ExportStill))
@@ -775,6 +777,11 @@ impl Zyan {
                             this.export = this.exports.state();
                             cx.notify();
                         })))
+            .child(heading(self.t(Key::ExportEncoder)))
+            .child(self.choice("encoder", &self.encoder_items(), self.export_encoder as u32, cx, |this, v| {
+                this.export_encoder = Encoder::ALL[v as usize % 2];
+                settings::set("encoder", serde_json::to_value(this.export_encoder).unwrap_or_default());
+            }))
                     }),
             )
             .when(running, |d| {
@@ -841,6 +848,7 @@ impl Render for Zyan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_thumbs(window);
         let has_panel = self.source.is_some();
+            _ if state.error.as_deref().is_some_and(|e| e.starts_with(HARDWARE_FAILED)) => self.t(Key::ExportHardwareFailed).to_string(),
         self.with_shortcuts(div(), cx)
             .size_full()
             .relative()

@@ -47,6 +47,40 @@ pub enum Quality {
     Small,
 }
 
+/// The start of the error text when the hardware encoder fails, so the UI can say what to do about it.
+pub const HARDWARE_FAILED: &str = "Hardware encoder failed";
+
+/// Software (x264) gives the best quality per byte; hardware (VideoToolbox) is several times faster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Encoder {
+    #[default]
+    Software,
+    Hardware,
+}
+
+impl Encoder {
+    pub const ALL: [Encoder; 2] = [Encoder::Software, Encoder::Hardware];
+
+    pub fn codec(self, quality: Quality) -> ffmpeg::Codec {
+        match self {
+            Encoder::Software => ffmpeg::Codec::X264 { crf: quality.crf() },
+            Encoder::Hardware => ffmpeg::Codec::VideoToolbox { quality: quality.hardware_quality() },
+        }
+    }
+}
+
+impl Quality {
+    /// VideoToolbox's quality scale (1 to 100), chosen to land near the same picture quality as `crf`.
+    pub fn hardware_quality(self) -> u32 {
+        match self {
+            Quality::High => 80,
+            Quality::Balanced => 60,
+            Quality::Small => 45,
+        }
+    }
+}
+
 impl Quality {
     pub const ALL: [Quality; 3] = [Quality::High, Quality::Balanced, Quality::Small];
 
@@ -67,6 +101,7 @@ struct Settings {
     short_side: u32,
     fps: f64,
     quality: Quality,
+    encoder: Encoder,
 }
 
 pub struct ExportOptions {
@@ -80,6 +115,7 @@ pub struct ExportOptions {
     /// `None` keeps the source's frame rate.
     pub fps: Option<f64>,
     pub quality: Quality,
+    pub encoder: Encoder,
 }
 
 struct Job {
@@ -194,7 +230,7 @@ impl Exports {
         if ffmpeg::path().is_err() {
             return Err("ffmpeg binary not found".into());
         }
-        let ExportOptions { input_path, output_path, params, edit, short_side, fps, quality } = opts;
+        let ExportOptions { input_path, output_path, params, edit, short_side, fps, quality, encoder } = opts;
         if !Path::new(&input_path).is_absolute() || !Path::new(&input_path).is_file() {
             return Err("input file not found".into());
         }
@@ -224,7 +260,7 @@ impl Exports {
         (self.0.on_change)(&state);
         let exports = self.clone();
         std::thread::spawn(move || {
-            let result = exports.work(&id, &input_path, &Settings { params, edit, short_side, fps, quality });
+            let result = exports.work(&id, &input_path, &Settings { params, edit, short_side, fps, quality, encoder });
             exports.finish(&id, result.err());
         });
         Ok(state)
@@ -246,7 +282,7 @@ fn append_log(log: &Mutex<String>, chunk: &[u8]) {
 /// Decode with ffmpeg, render on the GPU (src/render.rs), encode with ffmpeg.
 impl Exports {
 fn work(&self, id: &str, input: &str, settings: &Settings) -> Result<(), String> {
-    let Settings { params, edit, short_side, fps: fps_req, quality } = settings;
+    let Settings { params, edit, short_side, fps: fps_req, quality, encoder: encoder_kind } = settings;
     let (short_side, fps_req) = (*short_side, *fps_req);
     // the video's own upright size; the crop window and the output size follow from it
     let info = ffmpeg::probe(input, None)?;
@@ -269,7 +305,7 @@ fn work(&self, id: &str, input: &str, settings: &Settings) -> Result<(), String>
     };
 
     let mut decoder = ffmpeg::spawn_decoder(input, crop, target, cut)?;
-    let mut encoder = match ffmpeg::spawn_encoder(input, &part, target, cut, quality.crf()) {
+    let mut encoder = match ffmpeg::spawn_encoder(input, &part, target, cut, encoder_kind.codec(*quality)) {
         Ok(e) => e,
         Err(e) => {
             let _ = decoder.kill();
@@ -346,11 +382,12 @@ fn work(&self, id: &str, input: &str, settings: &Settings) -> Result<(), String>
     let status = encoder.wait().map_err(|e| e.to_string())?;
     let _ = decoder.wait();
     let log = log.lock().unwrap().clone();
+    let hardware = |e: String| if *encoder_kind == Encoder::Hardware { format!("{HARDWARE_FAILED}\n{e}") } else { e };
     if frames == 0 {
-        return Err(if log.is_empty() { "No frames could be decoded".into() } else { log });
+        return Err(hardware(if log.is_empty() { "No frames could be decoded".into() } else { log }));
     }
     if !status.success() {
-        return Err(if log.is_empty() { format!("encoder exited with {status}") } else { log });
+        return Err(hardware(if log.is_empty() { format!("encoder exited with {status}") } else { log }));
     }
     Ok(())
 }

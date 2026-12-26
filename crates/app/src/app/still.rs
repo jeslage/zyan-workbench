@@ -14,6 +14,10 @@ impl Zyan {
         [(0, self.t(Key::QualityHigh).to_string()), (1, self.t(Key::QualityBalanced).to_string()), (2, self.t(Key::QualitySmall).to_string())]
     }
 
+    pub(super) fn encoder_items(&self) -> [(u32, String); 2] {
+        [(0, self.t(Key::EncoderSoftware).to_string()), (1, self.t(Key::EncoderHardware).to_string())]
+    }
+
     pub(super) fn quality_index(&self) -> u32 {
         Quality::ALL.iter().position(|q| *q == self.export_quality).unwrap_or(0) as u32
     }
