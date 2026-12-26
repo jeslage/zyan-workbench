@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,6 +15,7 @@ use super::controls::icon_button;
 use super::{Tab, Zyan};
 use crate::i18n::{self, Key};
 use crate::theme::*;
+use crate::tooltip::text_tip;
 
 pub(super) const THUMB_HEIGHT: u32 = 80;
 /// Shown at half the decoded height so it stays sharp on retina screens.
@@ -202,7 +202,7 @@ impl Zyan {
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().text_color(rgb(0xe6e6ec)).child(label))
                     .tooltip({
                         let text = self.t(Key::PresetsLoad);
-                        move |window, cx| Tooltip::new(text).build(window, cx)
+                        text_tip(text)
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.apply(load.clone(), window, cx))),
             )

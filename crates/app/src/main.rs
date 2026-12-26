@@ -1,14 +1,16 @@
 mod app;
 mod audio;
 mod i18n;
+mod icons;
 mod player;
 mod theme;
+mod tooltip;
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(icons::Assets).run(|cx| {
         init(cx);
         app::bind_keys(cx);
         Theme::change(ThemeMode::Dark, None, cx);

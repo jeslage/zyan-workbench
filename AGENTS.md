@@ -41,10 +41,11 @@ crates/app/      the GPUI app (binary `zyan`)
   src/app.rs         the `Zyan` view: state, loading, params, stage, tabs, export tab
   src/app/controls.rs   the Controls tab
   src/app/presets.rs    the Presets tab (saved presets, thumbnails)
-  src/app/transport.rs  transport bar, before/after view, shortcuts
+  src/app/transport.rs  transport bar, shortcuts
   src/player.rs      playback worker thread (decoder + renderer, own clock)
   src/audio.rs       audio output (cpal) and the playback clock
   src/i18n.rs, strings.in, lookups.in   all user-facing text
+  src/icons.rs       bundled icons (assets/icons) and the asset source
   src/theme.rs       colours
 scripts/         fetch-ffmpeg.sh, bundle.sh
 assets/          app icon
@@ -69,7 +70,7 @@ Styles are an enum (`Style`) in `render.rs`, with controls, defaults and built-i
 
 ### Preview playback
 
-`player.rs` runs one worker thread that owns the video decoder, the audio output and a **second** `Renderer` (the UI thread has its own, used only for the preset thumbnails). The UI sends `Command`s (open, play, pause, seek, params, loop, compare, mute) and receives `Event`s (loaded, frame as a ready `RenderImage`, playing, error) on an async channel. Seeks and param changes are coalesced, so a slider drag only renders the latest value.
+`player.rs` runs one worker thread that owns the video decoder, the audio output and a **second** `Renderer` (the UI thread has its own, used only for the preset thumbnails). The UI sends `Command`s (open, play, pause, seek, params, loop, original, mute) and receives `Event`s (loaded, frame as a ready `RenderImage`, playing, error) on an async channel. Seeks and param changes are coalesced, so a slider drag only renders the latest value.
 
 The clock: with sound, the audio device's position is the clock and the picture follows it (`audio.rs`: a cpal output stream fed by an audio decode thread; the stream is built and kept on that thread because it isn't `Send`). Without sound, or after the soundtrack ends, the wall clock takes over. A frame the decoder couldn't deliver in time is skipped, not shown late. The picture is drawn at 720p and shown scaled.
 
@@ -93,6 +94,7 @@ All user-facing text lives in `crates/app/src/strings.in` as `Key => ("English",
 ### UI notes (GPUI)
 
 - Components come from `gpui_kit` (re-exporting `gpui-component`): `Slider`, `ColorPicker`, `Input`, dialogs, tooltips. `.when()` needs `use gpui_kit::prelude::FluentBuilder as _`; `.tooltip(...)` needs a stateful div (give it an `.id`).
+- Icons: gpui-kit embeds only a small default set. Add other Lucide SVGs to `crates/app/assets/icons/` and list them in `icons.rs`; use `icons::icon(name)` (the kit's `Icon`, so it takes the surrounding text colour; a bare `svg()` does not).
 - Pictures are shown as `RenderImage` in BGRA; `bgra_image` converts. Hand old images back with `window.drop_image` or memory grows.
 - `Slider::set_value` emits no event, so syncing sliders from state doesn't loop.
 - Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar.

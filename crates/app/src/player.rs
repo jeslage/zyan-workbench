@@ -23,14 +23,14 @@ pub enum Command {
     Seek(f64),
     Params(Box<Params>),
     Loop(bool),
-    /// Also send the untouched frame, for the before/after view.
-    Compare(bool),
+    /// Show the untouched frame instead of the effect.
+    Original(bool),
     Mute(bool),
 }
 
 pub enum Event {
     Loaded { width: u32, height: u32, duration: f64, has_audio: bool },
-    Frame { time: f64, image: Arc<RenderImage>, original: Option<Arc<RenderImage>> },
+    Frame { time: f64, image: Arc<RenderImage> },
     Playing(bool),
     Error(String),
 }
@@ -58,7 +58,7 @@ struct Worker {
     decoder: Option<Decoder>,
     params: Params,
     looping: bool,
-    compare: bool,
+    original: bool,
     playing: bool,
     /// The frame on screen; paused re-renders start from it.
     current: Option<VideoFrame>,
@@ -75,7 +75,7 @@ struct Worker {
 impl Worker {
     fn new(events: async_channel::Sender<Event>) -> Worker {
         let renderer = Renderer::new();
-        let mut worker = Worker { events, renderer: None, decoder: None, params: Params::default(), looping: true, compare: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: false, audio_done: false };
+        let mut worker = Worker { events, renderer: None, decoder: None, params: Params::default(), looping: true, original: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: true, audio_done: false };
         match renderer {
             Ok(r) => worker.renderer = Some(r),
             Err(e) => worker.send(Event::Error(e)),
@@ -166,8 +166,8 @@ impl Worker {
                 self.looping = on;
                 Ok(())
             }
-            Command::Compare(on) => {
-                self.compare = on;
+            Command::Original(on) => {
+                self.original = on;
                 self.show_current(false)
             }
             Command::Mute(on) => {
@@ -292,9 +292,8 @@ impl Worker {
             renderer.reset_history();
         }
         let (w, h) = (decoder.width, decoder.height);
-        let rendered = renderer.render(&frame.rgba, w, h, &self.params, frame.time, frame.time);
-        let original = self.compare.then(|| bgra_image(frame.rgba.clone(), w, h));
-        self.send(Event::Frame { time: frame.time, image: bgra_image(rendered, w, h), original });
+        let pixels = if self.original { frame.rgba.clone() } else { renderer.render(&frame.rgba, w, h, &self.params, frame.time, frame.time) };
+        self.send(Event::Frame { time: frame.time, image: bgra_image(pixels, w, h) });
         Ok(())
     }
 }

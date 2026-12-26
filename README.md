@@ -14,8 +14,8 @@ Our visual identity comes from the zyan wordmark: soft, blobby, rounded black sh
 
 Drop in a video and restyle it so it looks like it belongs to the band.
 
-- **Live preview** of the effect on your video, rendered on the GPU. Play, pause, seek, loop and mute, with sound. Space plays and pauses, the arrow keys jump 1 s (5 s with Shift).
-- **Before / after:** a draggable split on the picture itself to compare against the original.
+- **Live preview** of the effect on your video, rendered on the GPU. Play, pause, seek, loop and mute, with sound (videos start muted). Space plays and pauses, the arrow keys jump 1 s (5 s with Shift).
+- **Original / effect:** one button switches the preview between your untouched video and the effect.
 - **Two styles**
   - **Blob**: the zyan look. Blur, then a contrast curve and soft threshold turn the picture into gooey shapes. Colours are kept; a second "goo" pass merges shapes; temporal smoothing and a slight wobble keep motion calm.
   - **Trails** (Spuren): a low-frame-rate look that leaves traces behind. New frames are folded into a trail buffer a few times a second, with controls for trail length, light or dark build-up, drift, zoom, smear and hue shift. The default setting reads as a cyanotype print.

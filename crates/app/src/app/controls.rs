@@ -2,7 +2,6 @@
 
 use gpui_kit::component::color_picker::ColorPicker;
 use gpui_kit::component::slider::Slider;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::render::{Params, Style};
@@ -11,6 +10,7 @@ use zyan_engine::styles::{self, Control, Group};
 use super::Zyan;
 use crate::i18n::{self, Key, Lang};
 use crate::theme::*;
+use crate::tooltip::text_tip;
 
 pub(super) fn hex_to_hsla(hex: &str) -> Hsla {
     rgb(u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0)).into()
@@ -37,7 +37,7 @@ fn decimals(step: f64) -> usize {
     (-step.log10()).ceil().max(0.0) as usize
 }
 
-pub(super) fn icon_button(id: impl Into<ElementId>, glyph: &'static str, tip: &'static str) -> Stateful<Div> {
+pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .w(px(30.))
@@ -50,7 +50,7 @@ pub(super) fn icon_button(id: impl Into<ElementId>, glyph: &'static str, tip: &'
         .text_color(rgb(MUTED))
         .hover(|s| s.bg(rgb(0x26262c)).text_color(rgb(0xffffff)))
         .child(glyph)
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .tooltip(text_tip(tip))
 }
 
 impl Zyan {
@@ -181,7 +181,7 @@ impl Zyan {
                             .child(self.t(i18n::control_label(c.group, key)))
                             .tooltip({
                                 let tip = self.t(Key::SliderDblclick);
-                                move |window, cx| Tooltip::new(tip).build(window, cx)
+                                text_tip(tip)
                             })
                             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                                 if ev.click_count() >= 2 {
@@ -200,7 +200,7 @@ impl Zyan {
                                 .child("↺")
                                 .tooltip({
                                     let tip = self.t(Key::SliderReset);
-                                    move |window, cx| Tooltip::new(tip).build(window, cx)
+                                    text_tip(tip)
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| this.set_param(key, default, window, cx))),
                         )
@@ -212,7 +212,7 @@ impl Zyan {
                             .text_color(rgb(0x5c5c66))
                             .hover(|s| s.text_color(rgb(TEXT_SOFT)))
                             .child("ⓘ")
-                            .tooltip(move |window, cx| Tooltip::new(info).build(window, cx)),
+                            .tooltip(text_tip(info)),
                     )
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(rgb(0xffffff)).child(format!("{:.*}", decimals(c.step), value))),
@@ -254,7 +254,7 @@ impl Zyan {
                                         .child("↺")
                                         .tooltip({
                                             let tip = self.t(Key::CpReset);
-                                            move |window, cx| Tooltip::new(tip).build(window, cx)
+                                            text_tip(tip)
                                         })
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             let mut params = this.params.clone();

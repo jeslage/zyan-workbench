@@ -1,6 +1,4 @@
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,15 +62,11 @@ pub struct Zyan {
     time: f64,
     playing: bool,
     looping: bool,
-    compare: bool,
+    /// Showing the untouched video instead of the effect.
+    original: bool,
+    /// Starts muted, so opening a video never blasts sound.
     muted: bool,
-    /// Where the before/after line sits, 0..1 of the picture's width.
-    split: f32,
-    original: Option<Arc<RenderImage>>,
     seek: Entity<SliderState>,
-    /// The preview picture's box, measured while painting, for the before/after drag.
-    picture: Rc<Cell<Bounds<Pixels>>>,
-    dragging_split: bool,
     focus: FocusHandle,
     error: Option<String>,
     /// One slider per numeric setting, by `Params` field name; both styles' controls are created up front.
@@ -165,7 +159,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, time: 0.0, playing: false, looping: true, compare: false, muted: false, split: 0.5, original: None, seek, picture: Rc::new(Cell::new(Bounds::default())), dragging_split: false, focus: cx.focus_handle(), error, sliders, duo, closed: HashSet::new(), memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: HashSet::new(), memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -227,13 +221,10 @@ impl Zyan {
                     });
                 }
             }
-            Event::Frame { time, image, original } => {
+            Event::Frame { time, image } => {
                 self.time = time;
                 self.seek.update(cx, |s, cx| s.set_value(time as f32, window, cx));
                 if let Some(old) = self.image.replace(image) {
-                    let _ = window.drop_image(old);
-                }
-                if let Some(old) = std::mem::replace(&mut self.original, original) {
                     let _ = window.drop_image(old);
                 }
             }
@@ -330,13 +321,13 @@ impl Zyan {
     fn stage(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match (&self.source, &self.image) {
             (Some(source), Some(image)) => {
-                // fit the picture into what the panel and transport bar leave, so overlays can use its exact box
+                // fit the picture into what the panel and transport bar leave
                 let view = window.viewport_size();
                 let avail_w = (view.width - px(PANEL_WIDTH + PANEL_MARGIN * 2.0 + STAGE_PAD * 2.0)).max(px(0.));
                 let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
                 let aspect = source.width as f32 / source.height as f32;
                 let w = avail_w.min(avail_h * aspect);
-                self.picture(image, w, w / aspect, cx).into_any_element()
+                img(image.clone()).w(w).h(w / aspect).rounded(px(6.)).into_any_element()
             }
             _ => div()
                 .id("drop")
