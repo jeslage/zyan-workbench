@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod controls;
+mod batch;
 mod crop;
-mod still;
 mod history;
+mod still;
 mod presets;
 mod transport;
 
@@ -74,6 +75,15 @@ pub struct Zyan {
     player: Player,
     /// The video chosen but not yet opened by the player.
     pending: Option<PathBuf>,
+    /// Videos waiting for a batch export, and the batch under way if any.
+    queue: Vec<batch::BatchItem>,
+    batch: Option<batch::BatchRun>,
+    /// Where the last batch was written.
+    batch_dir: Option<PathBuf>,
+    /// The list thumbnails are being decoded.
+    thumbs_busy: bool,
+    /// Videos opened lately, newest first (kept in settings.json).
+    recent_files: Vec<PathBuf>,
     /// A video is being opened.
     loading: bool,
     time: f64,
@@ -93,6 +103,7 @@ pub struct Zyan {
     closed: HashSet<Group>,
     /// Tighter spacing in the Controls tab.
     compact: bool,
+    history: history::History<history::Snapshot>,
     /// The trim and crop applied before the look.
     edit: Edit,
     /// The crop window is being adjusted over the whole frame.
@@ -103,7 +114,6 @@ pub struct Zyan {
     frame_size: (u32, u32),
     panel_width: f32,
     /// The resize handle is being dragged.
-    history: history::History<history::Snapshot>,
     resizing: bool,
     /// The setting being typed into, and its text field.
     editing: Option<&'static str>,
@@ -127,9 +137,18 @@ pub struct Zyan {
     export: ExportState,
     export_started: Option<std::time::Instant>,
     export_quality: Quality,
+    export_encoder: Encoder,
     export_height: u32,
     /// 0 keeps the source's frame rate.
     export_fps: u32,
+}
+
+const RECENT_FILES_MAX: usize = 8;
+
+/// The saved list, without files that have been moved or deleted since.
+fn load_recent_files() -> Vec<PathBuf> {
+    let paths: Vec<PathBuf> = settings::get("recentFiles").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    paths.into_iter().filter(|p| p.is_file()).take(RECENT_FILES_MAX).collect()
 }
 
 fn is_video(path: &Path) -> bool {
@@ -139,7 +158,6 @@ fn is_video(path: &Path) -> bool {
 impl Zyan {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lang = Lang::load();
-    export_encoder: Encoder,
         let params = Params::default();
         let mut sliders = HashMap::new();
         for control in styles::STYLES.iter().flat_map(|s| styles::controls(*s)) {
@@ -151,6 +169,7 @@ impl Zyan {
             let key = control.key;
             cx.subscribe_in(&state, window, move |this: &mut Self, _, ev: &SliderEvent, _, cx| {
                 if let SliderEvent::Change(SliderValue::Single(v)) = ev {
+                    this.checkpoint(true);
                     this.params.set(key, *v as f64);
                     this.push_params();
                     cx.notify();
@@ -164,12 +183,12 @@ impl Zyan {
             cx.subscribe_in(&picker, window, move |this: &mut Self, _, ev: &ColorPickerEvent, _, cx| {
                 let ColorPickerEvent::Change(Some(color)) = ev else { return };
                 let hex = controls::hsla_to_hex(*color);
+                this.checkpoint(true);
                 this.note_recent(hex.clone(), cx);
                 match i {
                     0 => this.params.duo_dark = hex,
                     1 => this.params.duo_mid = hex,
                     _ => this.params.duo_light = hex,
-                    this.checkpoint(true);
                 }
                 this.push_params();
                 cx.notify();
@@ -183,7 +202,6 @@ impl Zyan {
             if let SliderEvent::Change(SliderValue::Single(v)) = ev {
                 this.time = *v as f64;
                 this.player.send(Command::Seek(*v as f64));
-                this.checkpoint(true);
                 cx.notify();
             }
         })
@@ -209,7 +227,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, queue: Vec::new(), batch: None, batch_dir: None, thumbs_busy: false, recent_files: load_recent_files(), loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -221,19 +239,24 @@ impl Zyan {
     }
 
     fn pick_video(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
-                if let Some(path) = paths.into_iter().next() {
-                    this.update(cx, |this, cx| this.load(path, cx)).ok();
-                }
+                this.update(cx, |this, cx| this.open_videos(paths, cx)).ok();
             }
         })
         .detach();
     }
 
     pub fn load(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !path.is_file() || !is_video(&path) {
+        if !path.is_file() {
+            // a recent file that has gone away
+            self.recent_files.retain(|p| p != &path);
+            self.save_recent_files();
+            cx.notify();
+            return;
+        }
+        if !is_video(&path) {
             return;
         }
         let input = path.to_string_lossy().into_owned();
@@ -256,6 +279,18 @@ impl Zyan {
         .detach();
     }
 
+    fn save_recent_files(&self) {
+        settings::set("recentFiles", serde_json::to_value(&self.recent_files).unwrap_or_default());
+    }
+
+    /// Puts an opened video at the top of the recent list.
+    fn note_recent_file(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        self.recent_files.truncate(RECENT_FILES_MAX);
+        self.save_recent_files();
+    }
+
     fn push_params(&self) {
         self.player.send(Command::Params(Box::new(self.params.clone())));
     }
@@ -265,10 +300,14 @@ impl Zyan {
             Event::Loaded { width, height, duration, fps, has_audio } => {
                 self.loading = false;
                 if let Some(path) = self.pending.take() {
+                    self.note_recent_file(&path);
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    // every opened video joins the list; once there is one, the crop carries over (the batch shares it) and the trim belongs to a clip
+                    let in_list = !self.queue.is_empty();
+                    self.add_to_queue(vec![path.clone()], cx);
                     self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
-                    self.edit = Edit::default();
+                    self.edit = if in_list { Edit { trim: None, ..self.edit } } else { Edit::default() };
                     self.history.clear();
                     self.cropping = false;
                     self.frame_size = (width, height);
@@ -310,6 +349,7 @@ impl Zyan {
     }
 
     fn apply(&mut self, params: Params, window: &mut Window, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         self.params = params;
         self.sync_inputs(window, cx);
         self.push_params();
@@ -317,6 +357,7 @@ impl Zyan {
     }
 
     fn set_param(&mut self, key: &'static str, value: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         self.params.set(key, value);
         if let Some(state) = self.sliders.get(key) {
             state.update(cx, |s, cx| s.set_value(value as f32, window, cx));
@@ -350,7 +391,6 @@ impl Zyan {
             .ok();
         })
         .detach();
-        self.checkpoint(false);
         cx.notify();
     }
 
@@ -358,7 +398,6 @@ impl Zyan {
         let this = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let lang = this.read(cx).lang;
-        self.checkpoint(false);
             let switch = div().flex().gap_1().p(px(3.)).rounded(px(9.)).bg(rgb(FIELD)).children(Lang::ALL.map(|l| {
                 let this = this.clone();
                 div()
@@ -431,8 +470,8 @@ impl Zyan {
                 if !presets.is_empty() {
                     this.import_preset_files(presets, cx);
                 }
-                if let Some(path) = others.first() {
-                    this.load(path.clone(), cx);
+                if !others.is_empty() {
+                    this.open_videos(others, cx);
                 }
             }))
             .child(
@@ -464,7 +503,7 @@ impl Zyan {
 
     /// What the stage shows before a video is open: a drop target.
     fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let card = div()
             .id("drop")
             .w(px(380.))
             .h(px(220.))
@@ -483,7 +522,62 @@ impl Zyan {
             .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(rgb(ACCENT)).text_color(rgb(TEXT)))
             .child(Icon::empty().path("icons/upload.svg").with_size(px(28.)))
             .child(div().text_sm().child(self.t(Key::AppDrop)))
-            .on_click(cx.listener(|this, _, _, cx| this.pick_video(cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.pick_video(cx)));
+        div().flex().flex_col().items_center().gap(px(22.)).child(card).when(!self.recent_files.is_empty(), |d| d.child(self.recent_list(cx)))
+    }
+
+    /// The videos opened lately, under the drop card.
+    fn recent_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let rows = self.recent_files.iter().enumerate().map(|(i, path)| {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let folder = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let folder = if !home.is_empty() && folder.starts_with(&home) { format!("~{}", &folder[home.len()..]) } else { folder };
+            let target = path.clone();
+            div()
+                .id(("recent", i))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py(px(6.))
+                .rounded(px(R_MD))
+                .cursor_pointer()
+                .active(|s| s.opacity(0.8))
+                .hover(|s| s.bg(rgb(FIELD)))
+                .child(div().w(px(120.)).flex_none().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().text_color(rgb(LABEL)).child(name))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(FAINT)).child(folder))
+                .on_click(cx.listener(move |this, _, _, cx| this.load(target.clone(), cx)))
+        });
+        div()
+            .w(px(380.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .pb(px(4.))
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(self.t(Key::RecentTitle).to_uppercase()))
+                    .child(
+                        div()
+                            .id("recent-clear")
+                            .text_xs()
+                            .text_color(rgb(FAINT))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(TEXT_SOFT)))
+                            .child(self.t(Key::RecentClear))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.recent_files.clear();
+                                this.save_recent_files();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(rows)
     }
 
     fn loading_overlay(&self) -> impl IntoElement {
@@ -606,6 +700,7 @@ impl Zyan {
                     short_side: Some(this.export_height),
                     fps: (this.export_fps > 0).then_some(this.export_fps as f64),
                     quality: this.export_quality,
+                    encoder: this.export_encoder,
                 };
                 match this.exports.start(opts) {
                     Ok(state) => {
@@ -629,8 +724,12 @@ impl Zyan {
             let running = this
                 .update(cx, |this, cx| {
                     this.export = this.exports.state();
+                    let running = this.export.status == Status::Running;
+                    if !running {
+                        this.on_export_finished(cx);
+                    }
                     cx.notify();
-                    this.export.status == Status::Running
+                    running
                 })
                 .unwrap_or(false);
             if !running {
@@ -678,6 +777,11 @@ impl Zyan {
             .child(self.choice("fps", &fps, self.export_fps, cx, |this, v| this.export_fps = v))
             .child(heading(self.t(Key::ExportQuality)))
             .child(self.choice("quality", &self.quality_items(), self.quality_index(), cx, |this, v| this.export_quality = Quality::ALL[v as usize % 3]))
+            .child(heading(self.t(Key::ExportEncoder)))
+            .child(self.choice("encoder", &self.encoder_items(), self.export_encoder as u32, cx, |this, v| {
+                this.export_encoder = Encoder::ALL[v as usize % 2];
+                settings::set("encoder", serde_json::to_value(this.export_encoder).unwrap_or_default());
+            }))
             .when_some(self.export_summary(), |d, summary| d.child(div().mt_3().text_xs().text_color(rgb(MUTED)).child(summary)))
             .when(self.upscales(), |d| d.child(div().mt_1().text_xs().text_color(rgb(0xe0b25c)).child(self.t(Key::ExportUpscale))))
             .child(
@@ -707,7 +811,6 @@ impl Zyan {
                         .bg(rgb(FIELD))
                         .text_color(rgb(TEXT_SOFT))
                         .cursor_pointer()
-                    encoder: this.export_encoder,
                         .active(|s| s.opacity(0.8))
                         .hover(|s| s.bg(rgb(HOVER)))
                         .child(self.t(Key::ExportStill))
@@ -716,6 +819,7 @@ impl Zyan {
             })
             .when(self.source.is_none(), |d| d.child(div().mt_3().text_xs().text_color(rgb(FAINT)).child(self.t(Key::ExportNeedFile))))
             .when(self.export.status != Status::Idle, |d| d.child(self.export_status(cx)))
+            .child(self.queue_section(cx))
     }
 
     /// What the file will be: size, frame rate and length, from the choices above.
@@ -744,6 +848,7 @@ impl Zyan {
         let text = match state.status {
             Status::Running => i18n::fill(self.t(Key::ExportRunning), &[("name", &state.name), ("n", &format!("{}", (state.progress * 100.0).round()))]),
             Status::Done => i18n::fill(self.t(Key::ExportSaved), &[("file", &file)]),
+            _ if state.error.as_deref().is_some_and(|e| e.starts_with(HARDWARE_FAILED)) => self.t(Key::ExportHardwareFailed).to_string(),
             _ => i18n::fill(self.t(Key::ExportFailedWith), &[("error", state.error.as_deref().unwrap_or("").lines().next().unwrap_or(""))]),
         };
         // the time left follows from how far it got; too early in the run it would swing wildly
@@ -780,15 +885,8 @@ impl Zyan {
                     })
                     .when(!running, |d| {
                         d.child(icon_button("dismiss", icon("x"), self.t(Key::ExportDismiss)).on_click(cx.listener(|this, _, _, cx| {
-                            this.exports.cancel();
-                            this.export = this.exports.state();
-                            cx.notify();
+                            this.cancel_export(cx);
                         })))
-            .child(heading(self.t(Key::ExportEncoder)))
-            .child(self.choice("encoder", &self.encoder_items(), self.export_encoder as u32, cx, |this, v| {
-                this.export_encoder = Encoder::ALL[v as usize % 2];
-                settings::set("encoder", serde_json::to_value(this.export_encoder).unwrap_or_default());
-            }))
                     }),
             )
             .when(running, |d| {
@@ -812,9 +910,7 @@ impl Zyan {
                                     .active(|s| s.opacity(0.8))
                                     .child(self.t(Key::ExportCancel))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.exports.cancel();
-                                        this.export = this.exports.state();
-                                        cx.notify();
+                                        this.cancel_export(cx);
                                     })),
                             ),
                     )
@@ -855,7 +951,6 @@ impl Render for Zyan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_thumbs(window);
         let has_panel = self.source.is_some();
-            _ if state.error.as_deref().is_some_and(|e| e.starts_with(HARDWARE_FAILED)) => self.t(Key::ExportHardwareFailed).to_string(),
         self.with_shortcuts(div(), cx)
             .size_full()
             .relative()
@@ -876,6 +971,7 @@ impl Render for Zyan {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
+            .when(self.has_sidebar(), |d| d.child(self.video_list(cx)))
             .child(self.stage(window, cx))
             .when(has_panel, |d| {
                 d.child(

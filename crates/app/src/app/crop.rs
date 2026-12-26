@@ -113,7 +113,8 @@ impl Zyan {
     pub(super) fn picture_size(&self, window: &Window) -> (Pixels, Pixels) {
         let (fw, fh) = self.frame_size;
         let view = window.viewport_size();
-        let avail_w = (view.width - px(self.panel_width + HANDLE_WIDTH + PANEL_MARGIN + STAGE_PAD * 2.0)).max(px(0.));
+        let list = if self.has_sidebar() { super::batch::SIDEBAR_WIDTH + 12.0 } else { 0.0 };
+        let avail_w = (view.width - px(self.panel_width + HANDLE_WIDTH + PANEL_MARGIN + list + STAGE_PAD * 2.0)).max(px(0.));
         let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
         let aspect = fw.max(1) as f32 / fh.max(1) as f32;
         let w = avail_w.min(avail_h * aspect);
@@ -126,8 +127,8 @@ impl Zyan {
         if w <= px(0.) || h <= px(0.) {
             return;
         }
-        // the window follows the pointer
         self.checkpoint(true);
+        // the window follows the pointer
         self.edit.crop.cx = (drag.cx + ((pointer.x - drag.pointer.x) / w) as f64).clamp(0.0, 1.0);
         self.edit.crop.cy = (drag.cy + ((pointer.y - drag.pointer.y) / h) as f64).clamp(0.0, 1.0);
         self.push_edit();
