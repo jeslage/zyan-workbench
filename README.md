@@ -23,7 +23,10 @@ Drop in a video and restyle it so it looks like it belongs to the band.
 - **Controls** for blur, threshold, edge softness, hardness, goo, contrast, midpoint, gamma, saturation, hue shift, colour keep, grain, motion and more. Each has a reset button and an (i) tooltip that explains it.
 - **Duotone:** map either style to two or three colours with a colour picker.
 - **Presets:** eleven built-in looks with live thumbnails (rendered from your video's first frame), plus your own: save, rename, delete. Saving under an existing name replaces that preset. Share a look as a file: the share button on one of your presets saves a `.zyan` file, and the folder button (or dropping the file on the window) imports one. Settings can also be copied to the clipboard as JSON and pasted back.
-- **Export quality:** High, Balanced or Small file.
+- **Export quality and encoder:** High, Balanced or Small file; the Hardware encoder (Apple's VideoToolbox) exports about 3 to 4 times faster than the default Software one, at somewhat different file sizes.
+- **Batch export:** drop or add several videos, pick one output folder and export them all, one after another, with the current look, crop format, size, frame rate and quality (a trim belongs to one clip, so it isn't applied). A video that fails is marked and the rest carry on. Every video you open joins a list; once there are two, it appears on the left with thumbnails. Click one to preview it (the crop carries over, the trim does not) and use the ✕ on a thumbnail to take it out.
+- **Undo and redo** (⌘Z, ⇧⌘Z) for the look, the crop and the trim.
+- **Recent files** on the start screen.
 - **Save a frame:** the camera button in the transport bar (or "Bild speichern…" in the Export tab) saves the frame under the playhead, with the look, crop and the export's size, as a PNG or JPEG.
 - **Export to MP4:** choose 720p, 1080p or 1440p and the frame rate (or keep the source's). The app asks where to save the file, then renders it with the same renderer as the preview, so the file matches what you saw. Progress and cancel are shown in the Export tab. H.264 video, with the original audio kept.
 - **English and German.** Switch in the settings (cog button).
@@ -35,14 +38,14 @@ Everything is stored locally in `~/Library/Application Support/zyan/data/` as pl
 | File | Contents |
 | --- | --- |
 | `presets.json` | your saved presets |
-| `settings.json` | language, compact controls, panel width, collapsed groups |
+| `settings.json` | language, compact controls, panel width, collapsed groups, encoder, recent files |
 | `recent-colors.json` | recently picked colours |
 
 Nothing is uploaded anywhere. Videos are read from where they are and never copied.
 
 ## Roadmap
 
-Not built yet, ideas only:
+The full list, with known gaps, is in [docs/roadmap.md](docs/roadmap.md). Ideas, not built yet:
 
 - A small editor for cutting reels on our branding template (timeline, text and logo overlays)
 - Templates made in After Effects, used as pre-rendered alpha clips (ProRes 4444 or PNG sequences) and Lottie files

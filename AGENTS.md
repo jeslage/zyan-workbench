@@ -34,7 +34,7 @@ crates/engine/   no UI code; everything the tools share
   src/edit.rs        trim range and crop (format, centre, zoom): the one model preview and export read
   src/audio.rs       audio decoder (stereo f32 at a given rate)
   src/ffmpeg.rs      the ffmpeg binary: path, probe, decoder/encoder command lines, still frames
-  src/export.rs      the export job: ffmpeg pipes, render loop, progress, cancel, quality (x264 crf)
+  src/export.rs      the export job: ffmpeg pipes, render loop, progress, cancel, quality and encoder (x264 crf, or VideoToolbox)
   src/still.rs       one frame as a PNG/JPEG: runs 1.5 s of lead-in through the look so trails and smoothing match the preview
   src/styles.rs      per-style controls, defaults and built-in presets
   src/presetfile.rs  look presets as `.zyan` files: write, and read (also bare settings JSON and presets.json lists), values clamped to the sliders' ranges
@@ -46,6 +46,8 @@ crates/app/      the GPUI app (binary `zyan`)
   src/app/controls.rs   the Controls tab
   src/app/presets.rs    the Presets tab (saved presets, thumbnails)
   src/app/transport.rs  transport bar, shortcuts
+  src/app/history.rs    undo/redo: a generic step stack (unit-tested) and the snapshot of look + edit
+  src/app/batch.rs      the batch queue, running it item by item, the queue section of the Export tab
   src/app/crop.rs       trim points, the crop mode (window over the whole frame) and its toolbar
   src/app/still.rs      saving the frame under the playhead as an image, the export quality choice
   src/player.rs      playback worker thread (decoder + renderer, own clock)
@@ -82,6 +84,14 @@ The clock: with sound, the audio device's position is the clock and the picture 
 
 `Decoder::seek` is frame-exact: it seeks to the previous keyframe and decodes forward. Seek time therefore depends on GOP length and bitrate (about half a second on a 40 Mbps long-GOP clip), which is why scrubbing relies on coalescing. ffmpeg's container-level seek takes microseconds, not stream ticks. The decoder applies the display-matrix rotation, so phone videos come out upright; the export gets that from the ffmpeg binary's autorotate.
 
+### Undo, batch, recent files
+
+- **Undo/redo** (`app/history.rs`): call `self.checkpoint(continuous)` *before* mutating the look, crop or trim. Discrete changes (preset, reset, paste, style switch, typed value, trim, crop format) always make a step; continuous ones (slider drags, colour picker, crop drag/zoom) join the previous step if they follow within 500 ms. History is cleared when a video is opened; it holds `Params` and `Edit` only.
+- **Hardware encoding**: `Encoder::Hardware` runs `h264_videotoolbox` with `-q:v` 80/60/45 for High/Balanced/Small (calibrated to land near the x264 tiers' PSNR). A failure is reported as `HARDWARE_FAILED` and the UI says to switch to Software; there is no silent fallback.
+- **Batch** (`app/batch.rs`): the queue is a list of videos; `Exports` still runs one job at a time, so a batch is a loop: `run_next` starts the next waiting item, and `watch_export`'s polling calls `on_export_finished`, which records the result and continues. Settings are the current ones (the crop's format, zoom and centre are shared, the trim is dropped). Cancel stops the running export and the batch; unfinished items go back to waiting.
+- **Video list**: every video that gets opened is added to the queue (in `on_event(Loaded)`); with more than one queued video, `video_list` (in `batch.rs`) shows a card per video beside the stage (thumbnails decoded one at a time by `load_queue_thumbs`); `picture_size` subtracts its width. Once the queue is non-empty, opening another video keeps the crop and drops the trim; the first video of a session starts with a clean edit.
+- **Recent files**: `recentFiles` in settings.json (8 paths, newest first, missing files dropped); shown under the drop card.
+
 ### Trim and crop
 
 `edit.rs` holds `Edit { crop, trim }` and the maths (`Crop::rect` for the window on a frame of any size, `output_size` for the exported size, `Edit::range` for a valid trim). The crop is applied **before** the look, in both paths: the preview decoder scales the frame so the window is at most 720 tall and cuts it out; the export runs ffmpeg `crop` then `scale`, and `-ss`/`-t` on both the video and the audio input. The look's time is `trim start + frame/fps`, so a trimmed export matches the same stretch in the preview. Crop windows are in the upright picture (rotation applied), as fractions of the frame, with even pixel sizes for the 4:2:0 encoder. The player plays, loops and restarts within the trim; while the crop is being adjusted it sends the whole untouched frame.
@@ -107,7 +117,7 @@ All user-facing text lives in `crates/app/src/strings.in` as `Key => ("English",
 - Icons: gpui-kit embeds only a small default set. Add other Lucide SVGs to `crates/app/assets/icons/` and list them in `icons.rs`; use `icons::icon(name)` (the kit's `Icon`, so it takes the surrounding text colour; a bare `svg()` does not).
 - Pictures are shown as `RenderImage` in BGRA; `bgra_image` converts. Hand old images back with `window.drop_image` or memory grows.
 - `Slider::set_value` emits no event, so syncing sliders from state doesn't loop.
-- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar (Space, arrows for 1 s, Shift+arrows for 5 s, `,` and `.` for single frames, `I` and `O` for the trim, Esc leaves the crop mode).
+- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar (⌘Z and ⇧⌘Z undo and redo, Space, arrows for 1 s, Shift+arrows for 5 s, `,` and `.` for single frames, `I` and `O` for the trim, Esc leaves the crop mode).
 - A tooltip is built once when the pointer arrives, so a button whose meaning changes (play/pause, mute) passes a `LiveTip` that looks its text up each time it is drawn. The panel width is draggable (332 to 520 px) and saved in settings.json; dialogs take their colours from the theme override in `main.rs`.
 - GPUI's snapshots churn; `gpui-kit` pins one. Upgrade deliberately.
 
@@ -129,6 +139,7 @@ There are no automated tests, so verify by running things:
 - **Trim and crop changes:** the maths has unit tests (`cargo test -p zyan-engine`). Export a clip with the headless example and an `edit.json` (`{"crop":{"format":"reel"},"trim":[5,9]}`), check duration, size and audio, and compare a frame with the same moment of an untrimmed export (`ffmpeg ... -lavfi psnr`).
 - **Stills:** `cargo run --release -p zyan-engine --example still -- in.mp4 out.png <seconds> [short side] [params.json] [edit.json]`; compare with a frame of an export at the same time (`ffmpeg ... -lavfi psnr`, about 38 dB).
 - **Preset files:** `cargo test -p zyan-engine` covers writing and reading them. Importing renames a preset whose name is taken ("Name 2") and skips files that aren't presets; a `.zyan` file dropped on the window imports, anything else is taken as a video.
+- **Batch and undo:** the stack logic has unit tests (`cargo test -p zyan`). For a batch, queue real files including one that isn't a video, a portrait phone clip and one without audio; the bad one must be marked failed while the others finish, and a cancel must leave no `.part` file and no ffmpeg process. Hardware vs software: export the same clip both ways and compare time, size and PSNR.
 - **Playback changes:** play a clip with audio and one without, seek while playing, let it loop, try a portrait phone video and a clip whose audio is shorter than its picture.
 - **Persistence:** save something, quit, relaunch, and check it is still there. Set `ZYAN_USER_DATA` to a scratch folder to avoid touching real data.
 
