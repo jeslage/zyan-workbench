@@ -2,6 +2,8 @@
 strings! {
     ControlMissing => ("", ""),
     ErrorGpu => ("The GPU renderer could not start", "Der GPU-Renderer konnte nicht gestartet werden"),
+    AppLoading => ("Opening video…", "Video wird geöffnet…"),
+    ErrorOpen => ("Couldn't open this video: {error}", "Dieses Video konnte nicht geöffnet werden: {error}"),
     AppDrop => ("Drop a video or click to upload", "Video hierher ziehen oder zum Hochladen klicken"),
     LangLabel => ("Language", "Sprache"),
     SettingsTitle => ("Settings", "Einstellungen"),

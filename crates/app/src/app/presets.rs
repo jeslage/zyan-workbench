@@ -14,6 +14,7 @@ use zyan_engine::styles;
 use super::controls::icon_button;
 use super::{Tab, Zyan};
 use crate::i18n::{self, Key};
+use crate::icons::icon;
 use crate::theme::*;
 use crate::tooltip::text_tip;
 
@@ -119,10 +120,10 @@ impl Zyan {
                     .id(id)
                     .px_3()
                     .py(px(6.))
-                    .rounded(px(8.))
+                    .rounded(px(R_MD))
                     .text_sm()
-                    .cursor_pointer()
-                    .bg(rgb(if primary { 0xe5484d } else { FIELD }))
+                    .cursor_pointer().active(|s| s.opacity(0.8))
+                    .bg(rgb(if primary { DANGER_FILL } else { FIELD }))
                     .text_color(rgb(if primary { 0xffffff } else { TEXT_SOFT }))
                     .child(label)
             };
@@ -178,7 +179,7 @@ impl Zyan {
             .items_center()
             .gap_2()
             .p(px(6.))
-            .rounded(px(8.))
+            .rounded(px(R_MD))
             .bg(rgb(if same(params, &self.params) { TAB_ON } else { FIELD }))
             .child(
                 div()
@@ -188,18 +189,18 @@ impl Zyan {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .child(
                         div()
                             .w(px(THUMB_SHOWN * thumb.clamp(0.6, 1.8)))
                             .h(px(THUMB_SHOWN))
                             .flex_none()
-                            .rounded(px(5.))
+                            .rounded(px(R_SM - 1.))
                             .overflow_hidden()
                             .bg(rgb(BG))
                             .when_some(self.thumbs.get(&id).cloned(), |d, image| d.child(img(image).size_full().object_fit(ObjectFit::Cover))),
                     )
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().text_color(rgb(0xe6e6ec)).child(label))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().text_color(rgb(LABEL)).child(label))
                     .tooltip({
                         let text = self.t(Key::PresetsLoad);
                         text_tip(text)
@@ -225,9 +226,9 @@ impl Zyan {
             row.child(
                 div()
                     .flex()
-                    .child(icon_button(("overwrite", i), "⤓", self.t(Key::PresetsOverwrite)).on_click(cx.listener(move |this, _, _, cx| this.overwrite_preset(&overwrite_name, cx))))
-                    .child(icon_button(("rename", i), "✎", self.t(Key::PresetsRename)).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_name, window, cx))))
-                    .child(icon_button(("delete", i), "×", self.t(Key::PresetsDelete)).on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(delete_name.clone(), window, cx)))),
+                    .child(icon_button(("overwrite", i), icon("arrow-down-to-line"), self.t(Key::PresetsOverwrite)).on_click(cx.listener(move |this, _, _, cx| this.overwrite_preset(&overwrite_name, cx))))
+                    .child(icon_button(("rename", i), icon("pencil"), self.t(Key::PresetsRename)).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_name, window, cx))))
+                    .child(icon_button(("delete", i), icon("trash"), self.t(Key::PresetsDelete)).on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(delete_name.clone(), window, cx)))),
             )
         }).collect();
         let built_in: Vec<_> = styles::STYLES.iter().flat_map(|s| styles::presets(*s)).enumerate().map(|(i, (n, p))| self.preset_row(format!("b:{n}"), 1000 + i, self.t(i18n::preset(n)).to_string(), &p, cx)).collect();
@@ -248,11 +249,11 @@ impl Zyan {
                             .px_3()
                             .flex()
                             .items_center()
-                            .rounded(px(8.))
+                            .rounded(px(R_MD))
                             .text_sm()
                             .bg(rgb(if can_save { ACCENT } else { FIELD }))
                             .text_color(rgb(if can_save { 0x0a0a0a } else { FAINT }))
-                            .when(can_save, |d| d.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.save_preset(window, cx))))
+                            .when(can_save, |d| d.cursor_pointer().active(|s| s.opacity(0.8)).on_click(cx.listener(|this, _, window, cx| this.save_preset(window, cx))))
                             .child(self.t(if overwrite { Key::PresetsUpdate } else { Key::PresetsSave })),
                     ),
             )

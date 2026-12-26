@@ -69,7 +69,7 @@ impl Zyan {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(14.))
+            .rounded(px(R_LG))
             .border_1()
             .border_color(rgb(LINE))
             .bg(rgb(PANEL))
@@ -103,9 +103,9 @@ impl Zyan {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.))
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .text_color(rgb(MUTED))
-                    .hover(|s| s.bg(rgb(0x26262c)).text_color(rgb(0xffffff)))
+                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(0xffffff)))
                     .child(icon("upload"))
                     .tooltip({
                         let text = self.t(Key::TrReplace);

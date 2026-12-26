@@ -10,6 +10,7 @@ use zyan_engine::styles::{self, Control, Group};
 use super::Zyan;
 use crate::i18n::{self, Key, Lang};
 use crate::theme::*;
+use crate::icons::{icon, icon_sm};
 use crate::tooltip::text_tip;
 
 pub(super) fn hex_to_hsla(hex: &str) -> Hsla {
@@ -45,10 +46,11 @@ pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
-        .cursor_pointer()
+        .rounded(px(R_SM))
+        .cursor_pointer().active(|s| s.opacity(0.8))
         .text_color(rgb(MUTED))
-        .hover(|s| s.bg(rgb(0x26262c)).text_color(rgb(0xffffff)))
+        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(0xffffff)))
+        .active(|s| s.bg(rgb(PRESSED)))
         .child(glyph)
         .tooltip(text_tip(tip))
 }
@@ -64,27 +66,27 @@ impl Zyan {
                 groups.push(c.group);
             }
         }
-        let switch = div().flex().p(px(3.)).gap(px(2.)).rounded(px(9.)).bg(rgb(FIELD)).children([(Style::Blob, Key::StyleBlob), (Style::Trails, Key::StyleTrails)].map(|(s, key)| {
+        let switch = div().flex().p(px(3.)).gap(px(2.)).rounded(px(R_MD)).bg(rgb(FIELD)).children([(Style::Blob, Key::StyleBlob), (Style::Trails, Key::StyleTrails)].map(|(s, key)| {
             div()
                 .id(key.text(Lang::En))
                 .px_3()
                 .py(px(5.))
-                .rounded(px(6.))
+                .rounded(px(R_SM))
                 .text_xs()
-                .cursor_pointer()
+                .cursor_pointer().active(|s| s.opacity(0.8))
                 .when(style == s, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0a0a)).font_weight(FontWeight::SEMIBOLD))
-                .when(style != s, |d| d.text_color(rgb(0x9a9aa3)).hover(|s| s.text_color(rgb(0xffffff))))
+                .when(style != s, |d| d.text_color(rgb(MUTED)).hover(|s| s.text_color(rgb(0xffffff))))
                 .child(self.t(key))
                 .on_click(cx.listener(move |this, _, window, cx| this.switch_style(s, window, cx)))
         }));
         let tools = div()
             .flex()
             .gap(px(2.))
-            .child(icon_button("reset-all", "↺", self.t(Key::ToolResetAll)).on_click(cx.listener(|this, _, window, cx| {
+            .child(icon_button("reset-all", icon("rotate-ccw"), self.t(Key::ToolResetAll)).on_click(cx.listener(|this, _, window, cx| {
                 let defaults = styles::defaults(this.params.style);
                 this.apply(defaults, window, cx);
             })))
-            .child(icon_button("copy", "⧉", self.t(Key::ToolCopy)).on_click(cx.listener(|this, _, _, cx| {
+            .child(icon_button("copy", icon("copy"), self.t(Key::ToolCopy)).on_click(cx.listener(|this, _, _, cx| {
                 match serde_json::to_string_pretty(&this.params) {
                     Ok(json) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(json));
@@ -93,7 +95,7 @@ impl Zyan {
                     Err(_) => this.flash(this.t(Key::ToolCopyFailed), cx),
                 }
             })))
-            .child(icon_button("paste", "⎘", self.t(Key::ToolPaste)).on_click(cx.listener(|this, _, window, cx| this.paste_settings(window, cx))));
+            .child(icon_button("paste", icon("clipboard-paste"), self.t(Key::ToolPaste)).on_click(cx.listener(|this, _, window, cx| this.paste_settings(window, cx))));
         div()
             .flex()
             .flex_col()
@@ -136,9 +138,9 @@ impl Zyan {
                     .py(px(10.))
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .hover(|s| s.text_color(rgb(0xffffff)))
-                    .child(if open { "▾" } else { "▸" })
+                    .child(icon_sm(if open { "chevron-down" } else { "chevron-right" }))
                     .child(self.t(i18n::group_title(group)).to_uppercase())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.closed.remove(&group) {
@@ -177,7 +179,7 @@ impl Zyan {
                     .child(
                         div()
                             .id(SharedString::from(format!("label-{key}")))
-                            .text_color(rgb(0xd6d6dc))
+                            .text_color(rgb(LABEL))
                             .child(self.t(i18n::control_label(c.group, key)))
                             .tooltip({
                                 let tip = self.t(Key::SliderDblclick);
@@ -195,9 +197,9 @@ impl Zyan {
                                 .id(SharedString::from(format!("reset-{key}")))
                                 .px(px(4.))
                                 .text_color(rgb(ACCENT))
-                                .cursor_pointer()
+                                .cursor_pointer().active(|s| s.opacity(0.8))
                                 .hover(|s| s.text_color(rgb(0xffffff)))
-                                .child("↺")
+                                .child(icon_sm("rotate-ccw"))
                                 .tooltip({
                                     let tip = self.t(Key::SliderReset);
                                     text_tip(tip)
@@ -208,10 +210,9 @@ impl Zyan {
                     .child(
                         div()
                             .id(SharedString::from(format!("info-{key}")))
-                            .text_xs()
-                            .text_color(rgb(0x5c5c66))
+                            .text_color(rgb(FAINT))
                             .hover(|s| s.text_color(rgb(TEXT_SOFT)))
-                            .child("ⓘ")
+                            .child(icon_sm("info"))
                             .tooltip(text_tip(info)),
                     )
                     .child(div().flex_1())
@@ -249,9 +250,9 @@ impl Zyan {
                                 d.child(
                                     div()
                                         .id("mid-auto")
-                                        .cursor_pointer()
+                                        .cursor_pointer().active(|s| s.opacity(0.8))
                                         .text_color(rgb(ACCENT))
-                                        .child("↺")
+                                        .child(icon_sm("rotate-ccw"))
                                         .tooltip({
                                             let tip = self.t(Key::CpReset);
                                             text_tip(tip)
@@ -265,7 +266,7 @@ impl Zyan {
                             }),
                     )
             }))
-            .child(icon_button("duo-swap", "⇄", self.t(Key::DuoSwap)).mt(px(4.)).on_click(cx.listener(|this, _, window, cx| {
+            .child(icon_button("duo-swap", icon("arrow-left-right"), self.t(Key::DuoSwap)).mt(px(4.)).on_click(cx.listener(|this, _, window, cx| {
                 let mut params = this.params.clone();
                 std::mem::swap(&mut params.duo_dark, &mut params.duo_light);
                 this.apply(params, window, cx);

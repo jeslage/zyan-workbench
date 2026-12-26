@@ -103,7 +103,7 @@ All user-facing text lives in `crates/app/src/strings.in` as `Key => ("English",
 ## Conventions
 
 - Rust: keep `cargo clippy --workspace --all-targets` clean. Keep comments sparse and explain *why*, in the style of the surrounding code.
-- Match the existing look: dark, rounded 14px cards, accent `#7b8cff`, subtle states (no loud outlines or underlines).
+- Match the existing look: dark, rounded cards, accent `#7b8cff`, subtle states (no loud outlines or underlines). Use the tokens in `theme.rs` (colours, `R_SM/R_MD/R_LG` radii) instead of literals; text colours must keep a 4.5 contrast ratio on the panel. Icons are SVGs, never text glyphs.
 - Keep the engine free of UI code, and keep tool-specific code out of the shared pieces.
 
 ## Verifying changes

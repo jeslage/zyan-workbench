@@ -22,6 +22,9 @@ use zyan_engine::styles::{self, Group};
 
 use crate::i18n::{self, Key, Lang};
 use crate::player::{Command, Event, Player};
+use crate::icons::icon;
+use controls::icon_button;
+use gpui_kit::component::{Icon, Sizable as _};
 use crate::theme::*;
 
 const VIDEO_EXTENSIONS: [&str; 9] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "ogv"];
@@ -40,6 +43,7 @@ enum Tab {
 
 struct Source {
     path: PathBuf,
+    name: String,
     /// Size of the preview frames.
     width: u32,
     height: u32,
@@ -59,6 +63,8 @@ pub struct Zyan {
     player: Player,
     /// The video chosen but not yet opened by the player.
     pending: Option<PathBuf>,
+    /// A video is being opened.
+    loading: bool,
     time: f64,
     playing: bool,
     looping: bool,
@@ -159,7 +165,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: HashSet::new(), memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: HashSet::new(), memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -189,6 +195,7 @@ impl Zyan {
         let input = path.to_string_lossy().into_owned();
         self.error = None;
         self.pending = Some(path.clone());
+        self.loading = true;
         self.player.send(Command::Open(path));
         self.push_params();
         // thumbnails come from a small still decoded separately, so they never wait for playback
@@ -212,8 +219,10 @@ impl Zyan {
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Loaded { width, height, duration, has_audio } => {
+                self.loading = false;
                 if let Some(path) = self.pending.take() {
-                    self.source = Some(Source { path, width, height, duration, has_audio });
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.source = Some(Source { path, name, width, height, duration, has_audio });
                     self.time = 0.0;
                     self.seek.update(cx, |s, cx| {
                         s.set_max(duration.max(0.001) as f32, window, cx);
@@ -229,7 +238,11 @@ impl Zyan {
                 }
             }
             Event::Playing(on) => self.playing = on,
-            Event::Error(e) => self.error = Some(e),
+            Event::Error(e) => {
+                // an error while a video was still opening means it couldn't be opened
+                self.error = Some(if self.pending.take().is_some() { i18n::fill(self.t(Key::ErrorOpen), &[("error", &e)]) } else { e });
+                self.loading = false;
+            }
         }
         cx.notify();
     }
@@ -302,7 +315,7 @@ impl Zyan {
                     .py(px(5.))
                     .rounded(px(6.))
                     .text_xs()
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .when(l == lang, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0a0a)).font_weight(FontWeight::SEMIBOLD))
                     .when(l != lang, |d| d.text_color(rgb(MUTED)))
                     .child(l.code().to_uppercase())
@@ -327,16 +340,11 @@ impl Zyan {
                 let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
                 let aspect = source.width as f32 / source.height as f32;
                 let w = avail_w.min(avail_h * aspect);
-                img(image.clone()).w(w).h(w / aspect).rounded(px(6.)).into_any_element()
+                img(image.clone()).w(w).h(w / aspect).rounded(px(R_SM)).into_any_element()
             }
-            _ => div()
-                .id("drop")
-                .cursor_pointer()
-                .text_color(rgb(MUTED))
-                .child(self.t(Key::AppDrop))
-                .on_click(cx.listener(|this, _, _, cx| this.pick_video(cx)))
-                .into_any_element(),
+            _ => self.empty_state(cx).into_any_element(),
         };
+        let title = self.source.as_ref().map(|s| s.name.clone());
         div()
             .id("stage")
             .flex_1()
@@ -346,15 +354,115 @@ impl Zyan {
             .justify_center()
             .overflow_hidden()
             .when(self.source.is_some(), |d| d.pb(px(TRANSPORT_HEIGHT)))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgba(0x7b8cff12)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
                     this.load(path.clone(), cx);
                 }
             }))
-            .child(div().absolute().top_0().left_0().right_0().h(px(24.)).window_control_area(WindowControlArea::Drag))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(36.))
+                    .px(px(90.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .when_some(title, |d, name| d.child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))),
+            )
             .child(content)
+            // the panel is hidden until a video is open, so settings (language) get their own button
+            .when(self.source.is_none(), |d| {
+                d.child(div().absolute().top(px(8.)).right(px(12.)).child(icon_button("settings-empty", icon("settings"), self.t(Key::SettingsTitle)).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))))
+            })
             .when(self.source.is_some(), |d| d.child(self.transport(cx)))
-            .when_some(self.error.clone(), |d, e| d.child(div().absolute().top(px(40.)).text_color(rgb(0xff8a8a)).child(e)))
+            .when(self.loading, |d| d.child(self.loading_overlay()))
+            .when_some(self.error.clone(), |d, message| d.child(self.error_banner(message, cx)))
+    }
+
+    /// What the stage shows before a video is open: a drop target.
+    fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("drop")
+            .w(px(380.))
+            .h(px(220.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .rounded(px(R_LG))
+            .border_2()
+            .border_dashed()
+            .border_color(rgb(LINE))
+            .text_color(rgb(MUTED))
+            .cursor_pointer()
+            .hover(|s| s.border_color(rgb(ACCENT)).text_color(rgb(TEXT_SOFT)))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(rgb(ACCENT)).text_color(rgb(TEXT)))
+            .child(Icon::empty().path("icons/upload.svg").with_size(px(28.)))
+            .child(div().text_sm().child(self.t(Key::AppDrop)))
+            .on_click(cx.listener(|this, _, _, cx| this.pick_video(cx)))
+    }
+
+    fn loading_overlay(&self) -> impl IntoElement {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .bg(rgba(0x1c1c1fcc))
+            .child(
+                svg()
+                    .path("icons/loader-circle.svg")
+                    .size(px(26.))
+                    .text_color(rgb(ACCENT))
+                    .with_animation("spin", Animation::new(Duration::from_millis(900)).repeat(), |svg, t| svg.with_transformation(Transformation::rotate(percentage(t)))),
+            )
+            .child(div().text_sm().text_color(rgb(TEXT_SOFT)).child(self.t(Key::AppLoading)))
+    }
+
+    fn error_banner(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px(44.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .px(px(STAGE_PAD))
+            .child(
+                div()
+                    .max_w(px(520.))
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .pl_3()
+                    .pr_1()
+                    .py(px(8.))
+                    .rounded(px(R_MD))
+                    .border_1()
+                    .border_color(rgba(0xff8a8a55))
+                    .bg(rgb(0x2a1618))
+                    .text_sm()
+                    .text_color(rgb(DANGER))
+                    .child(div().pt(px(2.)).child(icon("circle-alert")))
+                    .child(div().flex_1().min_w_0().child(message))
+                    .child(icon_button("dismiss-error", icon("x"), self.t(Key::ExportDismiss)).on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))),
+            )
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -374,7 +482,7 @@ impl Zyan {
                     .rounded(px(7.))
                     .text_sm()
                     .text_center()
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .when(self.tab == tab, |d| d.bg(rgb(TAB_ON)).text_color(rgb(0xffffff)))
                     .when(self.tab != tab, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(FIELD)).text_color(rgb(0xffffff))))
                     .child(self.t(key))
@@ -392,10 +500,11 @@ impl Zyan {
                     .items_center()
                     .justify_center()
                     .rounded(px(7.))
-                    .cursor_pointer()
+                    .cursor_pointer().active(|s| s.opacity(0.8))
                     .text_color(rgb(MUTED))
                     .hover(|s| s.bg(rgb(FIELD)).text_color(rgb(0xffffff)))
-                    .child("⚙")
+                    .active(|s| s.bg(rgb(PRESSED)))
+                    .child(icon("settings"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
     }
@@ -463,7 +572,7 @@ impl Zyan {
                 .flex()
                 .justify_center()
                 .text_sm()
-                .cursor_pointer()
+                .cursor_pointer().active(|s| s.opacity(0.8))
                 .bg(rgb(if on { TAB_ON } else { FIELD }))
                 .text_color(rgb(if on { TEXT } else { MUTED }))
                 .child(label)
@@ -486,7 +595,7 @@ impl Zyan {
             Status::Done => Some(i18n::fill(self.t(Key::ExportSaved), &[("file", Path::new(&state.output_path).file_name().and_then(|n| n.to_str()).unwrap_or(""))])),
             Status::Error => Some(i18n::fill(self.t(Key::ExportFailedWith), &[("error", state.error.as_deref().unwrap_or("").lines().next().unwrap_or(""))])),
         };
-        let button = |id: &'static str, label: &'static str| div().id(id).px_3().py(px(6.)).rounded(px(8.)).bg(rgb(FIELD)).text_sm().cursor_pointer().text_color(rgb(TEXT_SOFT)).hover(|s| s.bg(rgb(TAB_ON))).child(label);
+        let button = |id: &'static str, label: &'static str| div().id(id).px_3().py(px(6.)).rounded(px(8.)).bg(rgb(FIELD)).text_sm().cursor_pointer().active(|s| s.opacity(0.8)).text_color(rgb(TEXT_SOFT)).hover(|s| s.bg(rgb(TAB_ON))).child(label);
         let ready = self.source.is_some() && !running;
         div()
             .flex()
@@ -507,7 +616,7 @@ impl Zyan {
                     .text_sm()
                     .bg(rgb(if ready { ACCENT } else { FIELD }))
                     .text_color(rgb(if ready { 0x0a0a0a } else { FAINT }))
-                    .when(ready, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.start_export(cx))))
+                    .when(ready, |d| d.cursor_pointer().active(|s| s.opacity(0.8)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx))))
                     .child(self.t(Key::ExportButton)),
             )
             .when(self.source.is_none(), |d| d.child(div().mt_3().text_xs().text_color(rgb(FAINT)).child(self.t(Key::ExportNeedFile))))
@@ -522,7 +631,7 @@ impl Zyan {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(if failed { 0xff8a8a } else { TEXT_SOFT })).child(status))
+                        .child(div().text_sm().text_color(rgb(if failed { DANGER } else { TEXT_SOFT })).child(status))
                         .when(running, |d| {
                             d.child(div().h(px(4.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().bg(rgb(ACCENT)).w(relative(state.progress as f32))))
                         })
@@ -557,7 +666,7 @@ impl Zyan {
             .mr(px(PANEL_MARGIN))
             .flex()
             .flex_col()
-            .rounded(px(14.))
+            .rounded(px(R_LG))
             .border_1()
             .border_color(rgb(LINE))
             .bg(rgb(PANEL))
@@ -573,7 +682,7 @@ impl Zyan {
 impl Render for Zyan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_thumbs(window);
-        self.with_shortcuts(div(), cx).size_full().flex().bg(rgb(BG)).text_color(rgb(TEXT)).child(self.stage(window, cx)).child(self.panel(cx))
+        self.with_shortcuts(div(), cx).size_full().flex().bg(rgb(BG)).text_color(rgb(TEXT)).child(self.stage(window, cx)).when(self.source.is_some(), |d| d.child(self.panel(cx)))
     }
 }
 

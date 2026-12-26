@@ -5,14 +5,34 @@ use std::borrow::Cow;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::*;
 
-const ICONS: [(&str, &[u8]); 7] = [
-    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
-    ("icons/pause.svg", include_bytes!("../assets/icons/pause.svg")),
-    ("icons/repeat.svg", include_bytes!("../assets/icons/repeat.svg")),
-    ("icons/upload.svg", include_bytes!("../assets/icons/upload.svg")),
-    ("icons/wand-sparkles.svg", include_bytes!("../assets/icons/wand-sparkles.svg")),
-    ("icons/volume-2.svg", include_bytes!("../assets/icons/volume-2.svg")),
-    ("icons/volume-x.svg", include_bytes!("../assets/icons/volume-x.svg")),
+macro_rules! bundled {
+    ($($name:literal),* $(,)?) => {
+        &[$((concat!("icons/", $name, ".svg"), include_bytes!(concat!("../assets/icons/", $name, ".svg")) as &[u8])),*]
+    };
+}
+
+const ICONS: &[(&str, &[u8])] = bundled![
+    "arrow-down-to-line",
+    "arrow-left-right",
+    "chevron-down",
+    "chevron-right",
+    "circle-alert",
+    "clipboard-paste",
+    "copy",
+    "info",
+    "loader-circle",
+    "pause",
+    "pencil",
+    "play",
+    "repeat",
+    "rotate-ccw",
+    "settings",
+    "trash",
+    "upload",
+    "volume-2",
+    "volume-x",
+    "wand-sparkles",
+    "x",
 ];
 
 /// gpui-kit's assets plus ours.
@@ -34,4 +54,9 @@ impl AssetSource for Assets {
 /// A 16 px icon in the surrounding text colour (the kit's `Icon` reads the colour at render time; a bare `svg()` would not).
 pub fn icon(name: &'static str) -> Icon {
     Icon::empty().path(format!("icons/{name}.svg")).with_size(px(16.))
+}
+
+/// The same at 14 px, for inline use next to small text.
+pub fn icon_sm(name: &'static str) -> Icon {
+    Icon::empty().path(format!("icons/{name}.svg")).with_size(px(14.))
 }
