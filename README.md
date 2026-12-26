@@ -16,6 +16,7 @@ Drop in a video and restyle it so it looks like it belongs to the band.
 
 - **Live preview** of the effect on your video, rendered on the GPU. Play, pause, seek, loop and mute, with sound (videos start muted). Space plays and pauses, the arrow keys jump 1 s (5 s with Shift).
 - **Original / effect:** one button switches the preview between your untouched video and the effect.
+- **Trim and crop:** set start and end points on the seek bar (`I` and `O`), and crop to a social format (9:16, 4:5, 1:1, 16:9) by dragging a window over the picture. Preview, looping and export all follow the trim and the crop. A 9:16 reel at 1080 comes out as 1080×1920.
 - **Two styles**
   - **Blob**: the zyan look. Blur, then a contrast curve and soft threshold turn the picture into gooey shapes. Colours are kept; a second "goo" pass merges shapes; temporal smoothing and a slight wobble keep motion calm.
   - **Trails** (Spuren): a low-frame-rate look that leaves traces behind. New frames are folded into a trail buffer a few times a second, with controls for trail length, light or dark build-up, drift, zoom, smear and hue shift. The default setting reads as a cyanotype print.

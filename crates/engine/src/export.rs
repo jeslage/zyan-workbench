@@ -1,3 +1,4 @@
+use crate::edit::Edit;
 use crate::ffmpeg;
 use crate::render::{Params, Renderer};
 use serde::Serialize;
@@ -38,8 +39,10 @@ pub struct ExportOptions {
     pub input_path: String,
     pub output_path: String,
     pub params: Params,
-    /// Output height; clamped to 240..2160 and made even. `None` means 1080.
-    pub height: Option<u32>,
+    /// The trim and crop to apply before the look.
+    pub edit: Edit,
+    /// Pixels on the output's shorter edge, so a 9:16 reel at 1080 is 1080x1920; clamped to 240..2160. `None` means 1080.
+    pub short_side: Option<u32>,
     /// `None` keeps the source's frame rate.
     pub fps: Option<f64>,
 }
@@ -156,7 +159,7 @@ impl Exports {
         if ffmpeg::path().is_err() {
             return Err("ffmpeg binary not found".into());
         }
-        let ExportOptions { input_path, output_path, params, height, fps } = opts;
+        let ExportOptions { input_path, output_path, params, edit, short_side, fps } = opts;
         if !Path::new(&input_path).is_absolute() || !Path::new(&input_path).is_file() {
             return Err("input file not found".into());
         }
@@ -164,8 +167,8 @@ impl Exports {
         if !out.is_absolute() || out.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) != Some("mp4".into()) {
             return Err("output must be an absolute .mp4 path".into());
         }
-        // even, within 240..2160 (a missing or zero height means 1080)
-        let height = ((height.filter(|h| *h > 0).unwrap_or(1080) as f64 / 2.0).round() * 2.0).clamp(240.0, 2160.0) as u32;
+        // even, within 240..2160 (a missing or zero size means 1080)
+        let short_side = ((short_side.filter(|h| *h > 0).unwrap_or(1080) as f64 / 2.0).round() * 2.0).clamp(240.0, 2160.0) as u32;
         let fps = fps.filter(|f| f.is_finite() && *f > 0.0).unwrap_or(0.0);
 
         let id = format!("{}-{}", std::process::id(), self.0.counter.fetch_add(1, Ordering::Relaxed));
@@ -186,7 +189,7 @@ impl Exports {
         (self.0.on_change)(&state);
         let exports = self.clone();
         std::thread::spawn(move || {
-            let result = exports.work(&id, &input_path, &params, height, fps);
+            let result = exports.work(&id, &input_path, &params, &edit, short_side, fps);
             exports.finish(&id, result.err());
         });
         Ok(state)
@@ -207,10 +210,15 @@ fn append_log(log: &Mutex<String>, chunk: &[u8]) {
 
 /// Decode with ffmpeg, render on the GPU (src/render.rs), encode with ffmpeg.
 impl Exports {
-fn work(&self, id: &str, input: &str, params: &Params, height: u32, fps_req: f64) -> Result<(), String> {
-    let info = ffmpeg::probe(input, height)?;
+fn work(&self, id: &str, input: &str, params: &Params, edit: &Edit, short_side: u32, fps_req: f64) -> Result<(), String> {
+    // the video's own upright size; the crop window and the output size follow from it
+    let info = ffmpeg::probe(input, None)?;
     let fps = if fps_req > 0.0 { fps_req } else { (info.fps * 1000.0).round() / 1000.0 };
-    let total_frames = ((info.duration * fps).round() as u64).max(1);
+    let (start, end) = edit.range(info.duration);
+    let duration = end - start;
+    let (out_width, out_height) = edit.crop.output_size(info.width, info.height, short_side);
+    let crop = (!edit.crop.is_identity()).then(|| edit.crop.rect(info.width, info.height));
+    let total_frames = ((duration * fps).round() as u64).max(1);
     let mut renderer = Renderer::new()?;
 
     let (part, log) = {
@@ -221,8 +229,8 @@ fn work(&self, id: &str, input: &str, params: &Params, height: u32, fps_req: f64
         }
     };
 
-    let mut decoder = ffmpeg::spawn_decoder(input, info.width, info.height, fps)?;
-    let mut encoder = match ffmpeg::spawn_encoder(input, &part, info.width, info.height, fps) {
+    let mut decoder = ffmpeg::spawn_decoder(input, crop, out_width, out_height, fps, start, edit.trim.map(|_| duration))?;
+    let mut encoder = match ffmpeg::spawn_encoder(input, &part, out_width, out_height, fps, start, edit.trim.map(|_| duration)) {
         Ok(e) => e,
         Err(e) => {
             let _ = decoder.kill();
@@ -255,7 +263,7 @@ fn work(&self, id: &str, input: &str, params: &Params, height: u32, fps_req: f64
 
     let mut from = decoder.stdout.take().ok_or("no decoder output")?;
     let mut to = encoder.stdin.take().ok_or("no encoder input")?;
-    let frame_len = (info.width * info.height * 4) as usize;
+    let frame_len = (out_width * out_height * 4) as usize;
     // Three stages overlap: the decoder pipe is read ahead and the encoder pipe written behind the GPU work.
     // A cancel kills both ffmpeg processes, which ends the read or the write and so the whole chain.
     let (frames_tx, frames_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(3);
@@ -280,8 +288,9 @@ fn work(&self, id: &str, input: &str, params: &Params, height: u32, fps_req: f64
     let mut last_percent = 0;
     for frame in frames_rx {
         // frame times come from the frame number, never the wall clock, so the same input gives the same file
-        let t = frames as f64 / fps;
-        let out = renderer.render(&frame, info.width, info.height, params, t, t);
+        // measured on the source's clock, so a trimmed export looks like the same stretch in the preview
+        let t = start + frames as f64 / fps;
+        let out = renderer.render(&frame, out_width, out_height, params, t, t);
         if out_tx.send(out).is_err() {
             break;
         }

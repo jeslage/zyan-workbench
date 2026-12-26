@@ -1,3 +1,4 @@
+use crate::edit::Rect;
 use regex::Regex;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -27,10 +28,12 @@ pub struct Probe {
     pub duration: f64,
 }
 
-/// Probe output frame size, fps and duration with ffmpeg (it prints stream info then exits non-zero).
-pub fn probe(input: &str, height: u32) -> Result<Probe, String> {
+/// Probe fps and duration with ffmpeg (it prints stream info then exits non-zero). The size is the upright picture
+/// (rotation applied), scaled to `height` when given, else the video's own.
+pub fn probe(input: &str, height: Option<u32>) -> Result<Probe, String> {
+    let filter = height.map_or("null".to_string(), |h| format!("scale=-2:{h}"));
     let out = Command::new(path()?)
-        .args(["-i", input, "-vf", &format!("scale=-2:{height}"), "-frames:v", "1", "-f", "null", "-"])
+        .args(["-i", input, "-vf", &filter, "-frames:v", "1", "-f", "null", "-"])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
@@ -47,10 +50,26 @@ pub fn probe(input: &str, height: u32) -> Result<Probe, String> {
     Ok(Probe { width: dims[1].parse().map_err(|_| "bad width")?, height: dims[2].parse().map_err(|_| "bad height")?, fps, duration })
 }
 
-/// Decodes `input` to raw RGBA frames on stdout.
-pub fn spawn_decoder(input: &str, width: u32, height: u32, fps: f64) -> Result<Child, String> {
+/// Input options that cut the file to `duration` seconds starting at `start`.
+fn range_args(start: f64, duration: Option<f64>) -> Vec<String> {
+    let mut args = Vec::new();
+    if start > 0.0 {
+        args.extend(["-ss".to_string(), format!("{start:.3}")]);
+    }
+    if let Some(d) = duration {
+        args.extend(["-t".to_string(), format!("{d:.3}")]);
+    }
+    args
+}
+
+/// Decodes `input` (from `start`, for `duration` seconds when given) to raw RGBA frames on stdout: cropped to `crop` (in the
+/// upright picture), then scaled to `width` x `height` at `fps`.
+pub fn spawn_decoder(input: &str, crop: Option<Rect>, width: u32, height: u32, fps: f64, start: f64, duration: Option<f64>) -> Result<Child, String> {
+    let crop = crop.map_or(String::new(), |r| format!("crop={}:{}:{}:{},", r.w, r.h, r.x, r.y));
     Command::new(path()?)
-        .args(["-v", "error", "-i", input, "-vf", &format!("scale={width}:{height},fps={fps}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .args(["-v", "error"])
+        .args(range_args(start, duration))
+        .args(["-i", input, "-vf", &format!("{crop}scale={width}:{height},fps={fps}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -58,10 +77,11 @@ pub fn spawn_decoder(input: &str, width: u32, height: u32, fps: f64) -> Result<C
         .map_err(|e| e.to_string())
 }
 
-/// Encodes raw RGBA frames (top row first) from stdin, plus the source's audio, to `output`.
-pub fn spawn_encoder(input: &str, output: &str, width: u32, height: u32, fps: f64) -> Result<Child, String> {
+/// Encodes raw RGBA frames (top row first) from stdin, plus the same stretch of the source's audio, to `output`.
+pub fn spawn_encoder(input: &str, output: &str, width: u32, height: u32, fps: f64, start: f64, duration: Option<f64>) -> Result<Child, String> {
     Command::new(path()?)
         .args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}"), "-framerate", &fps.to_string(), "-i", "-"])
+        .args(range_args(start, duration))
         .args(["-i", input])
         .args(["-map", "0:v:0", "-map", "1:a:0?", "-shortest"])
         .args(["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"])
@@ -82,7 +102,7 @@ pub struct Frame {
 
 /// The frame at `time` seconds, scaled to `height` (even width). Used for stills; playback will get its own decoder.
 pub fn frame_at(input: &str, time: f64, height: u32) -> Result<Frame, String> {
-    let info = probe(input, height)?;
+    let info = probe(input, Some(height))?;
     let out = Command::new(path()?)
         .args(["-v", "error", "-ss", &format!("{time:.3}"), "-i", input, "-frames:v", "1"])
         .args(["-vf", &format!("scale={}:{}", info.width, info.height), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])

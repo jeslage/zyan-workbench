@@ -1,5 +1,5 @@
 //! Headless export, for testing the pipeline without the UI:
-//! `cargo run --release -p zyan-engine --example export -- in.mp4 /abs/out.mp4 [height] [params.json]`
+//! `cargo run --release -p zyan-engine --example export -- in.mp4 /abs/out.mp4 [short side] [params.json] [edit.json]`
 use std::time::Duration;
 use zyan_engine::export::{ExportOptions, Exports, Status};
 use zyan_engine::render::Params;
@@ -14,8 +14,12 @@ fn main() {
         Some(p) => serde_json::from_str(&std::fs::read_to_string(p).expect("params file")).expect("params json"),
         None => Params::default(),
     };
+    let edit: zyan_engine::edit::Edit = match args.get(5) {
+        Some(p) => serde_json::from_str(&std::fs::read_to_string(p).expect("edit file")).expect("edit json"),
+        None => Default::default(),
+    };
     let exports = Exports::new(|s| eprintln!("{:?} {:.0}%", s.status, s.progress * 100.0));
-    let opts = ExportOptions { input_path: args[1].clone(), output_path: args[2].clone(), params, height: args.get(3).and_then(|h| h.parse().ok()), fps: None };
+    let opts = ExportOptions { input_path: args[1].clone(), output_path: args[2].clone(), params, edit, short_side: args.get(3).and_then(|h| h.parse().ok()), fps: None };
     if let Err(e) = exports.start(opts) {
         eprintln!("{e}");
         std::process::exit(1);

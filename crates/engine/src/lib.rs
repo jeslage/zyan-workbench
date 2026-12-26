@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod decoder;
+pub mod edit;
 pub mod export;
 pub mod ffmpeg;
 pub mod render;

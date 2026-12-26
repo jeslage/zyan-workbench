@@ -1,5 +1,6 @@
 //! A seekable in-process video decoder for the preview (the export still pipes through the ffmpeg binary).
 
+use crate::edit::{Crop, Rect};
 use ffmpeg_next as ff;
 use ff::software::scaling;
 use ff::util::frame::video::Video;
@@ -23,10 +24,18 @@ pub struct Decoder {
     draining: bool,
     pub fps: f64,
     pub duration: f64,
-    /// Size of the frames `next_frame` returns, after scaling and rotation.
+    /// Size of the frames `next_frame` returns, after scaling, rotation and crop.
     pub width: u32,
     pub height: u32,
+    /// The video's own upright size, before any scaling or crop.
+    pub source_width: u32,
+    pub source_height: u32,
+    max_height: u32,
+    crop: Crop,
+    /// The size frames are scaled to as stored (before rotation), and as upright (before the crop).
     scaled: (u32, u32),
+    upright: (u32, u32),
+    window: Rect,
 }
 
 fn rational(r: Rational) -> f64 {
@@ -61,12 +70,36 @@ impl Decoder {
         let duration = if input.duration() > 0 { input.duration() as f64 / 1_000_000.0 } else { 0.0 };
 
         let (sw, sh) = if rotation.is_multiple_of(180) { (decoder.width(), decoder.height()) } else { (decoder.height(), decoder.width()) };
-        let height = (sh.min(max_height) / 2 * 2).max(2);
-        let width = ((sw as f64 * height as f64 / sh as f64 / 2.0).round() as u32 * 2).max(2);
+        let crop = Crop::default();
+        let (scaler, scaled, upright, window) = Self::layout(&decoder, rotation, (sw, sh), &crop, max_height)?;
+        Ok(Decoder { input, decoder, scaler, stream: index, tick, rotation, draining: false, fps, duration, width: window.w, height: window.h, source_width: sw, source_height: sh, max_height, crop, scaled, upright, window })
+    }
+
+    /// Sizes everything for a crop: frames are scaled so the cropped window is at most `max_height` tall (never above the source's
+    /// own resolution), then cropped.
+    #[allow(clippy::type_complexity)]
+    fn layout(decoder: &ff::decoder::Video, rotation: u32, source: (u32, u32), crop: &Crop, max_height: u32) -> Result<(scaling::Context, (u32, u32), (u32, u32), Rect), String> {
+        let window = crop.rect(source.0, source.1);
+        let factor = (max_height as f64 / window.h as f64).min(1.0);
+        let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
+        let upright = (even(source.0 as f64 * factor), even(source.1 as f64 * factor));
         // scale in the stored orientation, rotate afterwards
-        let scaled = if rotation.is_multiple_of(180) { (width, height) } else { (height, width) };
+        let scaled = if rotation.is_multiple_of(180) { upright } else { (upright.1, upright.0) };
         let scaler = scaling::Context::get(decoder.format(), decoder.width(), decoder.height(), format::Pixel::RGBA, scaled.0, scaled.1, scaling::Flags::BICUBIC).map_err(|e| e.to_string())?;
-        Ok(Decoder { input, decoder, scaler, stream: index, tick, rotation, draining: false, fps, duration, width, height, scaled })
+        Ok((scaler, scaled, upright, crop.rect(upright.0, upright.1)))
+    }
+
+    /// Changes the crop; frames decoded from here on come out cropped (the caller re-seeks to refresh what is on screen).
+    pub fn set_crop(&mut self, crop: Crop) -> Result<(), String> {
+        let (scaler, scaled, upright, window) = Self::layout(&self.decoder, self.rotation, (self.source_width, self.source_height), &crop, self.max_height)?;
+        self.scaler = scaler;
+        self.scaled = scaled;
+        self.upright = upright;
+        self.window = window;
+        self.width = window.w;
+        self.height = window.h;
+        self.crop = crop;
+        Ok(())
     }
 
     fn convert(&mut self, raw: &Video) -> Result<Vec<u8>, String> {
@@ -79,7 +112,8 @@ impl Decoder {
         for row in data.chunks(stride).take(h) {
             tight.extend_from_slice(&row[..w * 4]);
         }
-        Ok(rotate(tight, w, h, self.rotation))
+        let upright = rotate(tight, w, h, self.rotation);
+        Ok(cut(upright, self.upright.0 as usize, self.window))
     }
 
     /// The next frame in decode order, or `None` at the end of the file.
@@ -148,4 +182,17 @@ fn rotate(src: Vec<u8>, w: usize, h: usize, degrees: u32) -> Vec<u8> {
         }
     }
     dst
+}
+
+/// The `window` part of a tight RGBA picture `width` pixels wide.
+fn cut(src: Vec<u8>, width: usize, window: Rect) -> Vec<u8> {
+    if window.w as usize == width && window.x == 0 && window.y == 0 && src.len() == width * window.h as usize * 4 {
+        return src;
+    }
+    let mut out = Vec::with_capacity(window.w as usize * window.h as usize * 4);
+    for row in window.y..window.y + window.h {
+        let start = (row as usize * width + window.x as usize) * 4;
+        out.extend_from_slice(&src[start..start + window.w as usize * 4]);
+    }
+    out
 }

@@ -13,7 +13,7 @@ use crate::theme::*;
 use crate::tooltip::LiveTip;
 use crate::tooltip::text_tip;
 
-actions!(zyan, [TogglePlay, Back, Forward, BackFar, ForwardFar, StepBack, StepForward]);
+actions!(zyan, [SetIn, SetOut, CloseCrop, TogglePlay, Back, Forward, BackFar, ForwardFar, StepBack, StepForward]);
 
 pub fn bind_keys(cx: &mut App) {
     // not while typing: a text field has the "Input" context and needs the space bar for itself
@@ -25,6 +25,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-left", BackFar, ctx),
         KeyBinding::new("shift-right", ForwardFar, ctx),
         KeyBinding::new(",", StepBack, ctx),
+        KeyBinding::new("i", SetIn, ctx),
+        KeyBinding::new("o", SetOut, ctx),
+        KeyBinding::new("escape", CloseCrop, ctx),
         KeyBinding::new(".", StepForward, ctx),
     ]);
 }
@@ -74,6 +77,9 @@ impl Zyan {
             .on_action(cx.listener(|this, _: &Forward, _, cx| this.nudge(1.0, cx)))
             .on_action(cx.listener(|this, _: &BackFar, _, cx| this.nudge(-5.0, cx)))
             .on_action(cx.listener(|this, _: &ForwardFar, _, cx| this.nudge(5.0, cx)))
+            .on_action(cx.listener(|this, _: &SetIn, _, cx| this.set_in(cx)))
+            .on_action(cx.listener(|this, _: &SetOut, _, cx| this.set_out(cx)))
+            .on_action(cx.listener(|this, _: &CloseCrop, _, cx| this.leave_crop(cx)))
             .on_action(cx.listener(|this, _: &StepBack, _, cx| this.step_frame(-1.0, cx)))
             .on_action(cx.listener(|this, _: &StepForward, _, cx| this.step_frame(1.0, cx)))
     }
@@ -100,8 +106,9 @@ impl Zyan {
             .bg(rgb(PANEL))
             .child(icon_button("play", icon(if self.playing { "pause" } else { "play" }), live(|z| z.t(if z.playing { Key::TrPause } else { Key::TrPlay }))).on_click(cx.listener(|this, _, _, _| this.toggle_play())))
             .child(time(if self.playing { clock(self.time) } else { clock_precise(self.time) }, 52.))
-            .child(div().flex_1().child(Slider::new(&self.seek)))
+            .child(div().flex_1().relative().child(Slider::new(&self.seek)).children(self.trim_marker()))
             .child(time(clock(duration), 40.))
+            .child(self.edit_buttons(cx))
             .when(self.source.as_ref().is_some_and(|s| s.has_audio), |d| {
                 d.child(icon_button("mute", icon(if self.muted { "volume-x" } else { "volume-2" }), live(|z| z.t(if z.muted { Key::TrUnmute } else { Key::TrMute }))).on_click(cx.listener(|this, _, _, cx| {
                     this.muted = !this.muted;

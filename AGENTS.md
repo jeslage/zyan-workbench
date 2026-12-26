@@ -16,20 +16,22 @@ History: the app started as Electron, became Tauri plus React with a WebGL previ
 | --- | --- |
 | `scripts/fetch-ffmpeg.sh` | Downloads the pinned ffmpeg binary into `binaries/` (checksum-verified). Needed for export and the preset thumbnails |
 | `cargo run --release -p zyan [-- clip.mp4]` | Runs the app, optionally with a video loaded |
+| `cargo test -p zyan-engine` | Unit tests for the crop and trim maths |
 | `cargo clippy --workspace --all-targets` | Lint; keep it clean (one harmless linker warning about QTKit comes from the static ffmpeg) |
-| `cargo run --release -p zyan-engine --example export -- in.mp4 /abs/out.mp4 [height] [params.json]` | Headless export, for testing without the UI |
+| `cargo run --release -p zyan-engine --example export -- in.mp4 /abs/out.mp4 [short side] [params.json] [edit.json]` | Headless export, for testing without the UI |
 | `scripts/bundle.sh` | `release/zyan.app` and an unsigned, ad-hoc signed `.dmg` with ffmpeg inside |
 
 Needs Rust 1.100+ and macOS 15+. The first build compiles ffmpeg (static, LGPL, via `ffmpeg-next`'s `build` feature, about 3 minutes per profile) and GPUI (about 3 minutes); expect a command run in the foreground to time out, so use background runs.
 
-There is no test suite. See "Verifying changes" below.
+There is no UI test suite, only unit tests for the crop and trim maths. See "Verifying changes" below.
 
 ## Architecture
 
 ```
 crates/engine/   no UI code; everything the tools share
   src/render.rs, render.wgsl   the look, rendered with wgpu (preview and export)
-  src/decoder.rs     seekable in-process video decoder (ffmpeg libraries)
+  src/decoder.rs     seekable in-process video decoder (ffmpeg libraries), crops in the preview
+  src/edit.rs        trim range and crop (format, centre, zoom): the one model preview and export read
   src/audio.rs       audio decoder (stereo f32 at a given rate)
   src/ffmpeg.rs      the ffmpeg binary: path, probe, decoder/encoder command lines, still frames
   src/export.rs      the export job: ffmpeg pipes, render loop, progress, cancel
@@ -42,6 +44,7 @@ crates/app/      the GPUI app (binary `zyan`)
   src/app/controls.rs   the Controls tab
   src/app/presets.rs    the Presets tab (saved presets, thumbnails)
   src/app/transport.rs  transport bar, shortcuts
+  src/app/crop.rs       trim points, the crop mode (window over the whole frame) and its toolbar
   src/player.rs      playback worker thread (decoder + renderer, own clock)
   src/audio.rs       audio output (cpal) and the playback clock
   src/i18n.rs, strings.in, lookups.in   all user-facing text
@@ -76,9 +79,13 @@ The clock: with sound, the audio device's position is the clock and the picture 
 
 `Decoder::seek` is frame-exact: it seeks to the previous keyframe and decodes forward. Seek time therefore depends on GOP length and bitrate (about half a second on a 40 Mbps long-GOP clip), which is why scrubbing relies on coalescing. ffmpeg's container-level seek takes microseconds, not stream ticks. The decoder applies the display-matrix rotation, so phone videos come out upright; the export gets that from the ffmpeg binary's autorotate.
 
+### Trim and crop
+
+`edit.rs` holds `Edit { crop, trim }` and the maths (`Crop::rect` for the window on a frame of any size, `output_size` for the exported size, `Edit::range` for a valid trim). The crop is applied **before** the look, in both paths: the preview decoder scales the frame so the window is at most 720 tall and cuts it out; the export runs ffmpeg `crop` then `scale`, and `-ss`/`-t` on both the video and the audio input. The look's time is `trim start + frame/fps`, so a trimmed export matches the same stretch in the preview. Crop windows are in the upright picture (rotation applied), as fractions of the frame, with even pixel sizes for the 4:2:0 encoder. The player plays, loops and restarts within the trim; while the crop is being adjusted it sends the whole untouched frame.
+
 ### Export flow
 
-1. The Export tab asks for a destination (`cx.prompt_for_new_path`), then calls `Exports::start` with `ExportOptions { input_path, output_path, params, height, fps }`. The source is read from its path, not copied.
+1. The Export tab asks for a destination (`cx.prompt_for_new_path`), then calls `Exports::start` with `ExportOptions { input_path, output_path, params, edit, short_side, fps }`. `short_side` is the pixels on the output's shorter edge (so a 9:16 reel at 1080 is 1080x1920). The source is read from its path, not copied.
 2. `export.rs` probes the file, opens a renderer and starts two ffmpeg processes: one decodes frames to raw RGBA, one encodes the rendered frames (H.264, crf 18, yuv420p, AAC audio, `faststart`).
 3. Three threads overlap: reader, render, writer. At 1080p the render takes about 15 ms per frame; the x264 encode is the bottleneck on grainy output (about 25 fps).
 4. The file is written to `<output>.part` and renamed on success, so a failed or cancelled export never leaves a broken file. A cancel or quit kills both ffmpeg processes. One export runs at a time. The UI polls the state every 200 ms (`watch_export`).
@@ -97,7 +104,7 @@ All user-facing text lives in `crates/app/src/strings.in` as `Key => ("English",
 - Icons: gpui-kit embeds only a small default set. Add other Lucide SVGs to `crates/app/assets/icons/` and list them in `icons.rs`; use `icons::icon(name)` (the kit's `Icon`, so it takes the surrounding text colour; a bare `svg()` does not).
 - Pictures are shown as `RenderImage` in BGRA; `bgra_image` converts. Hand old images back with `window.drop_image` or memory grows.
 - `Slider::set_value` emits no event, so syncing sliders from state doesn't loop.
-- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar (Space, arrows for 1 s, Shift+arrows for 5 s, `,` and `.` for single frames).
+- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar (Space, arrows for 1 s, Shift+arrows for 5 s, `,` and `.` for single frames, `I` and `O` for the trim, Esc leaves the crop mode).
 - A tooltip is built once when the pointer arrives, so a button whose meaning changes (play/pause, mute) passes a `LiveTip` that looks its text up each time it is drawn. The panel width is draggable (332 to 520 px) and saved in settings.json; dialogs take their colours from the theme override in `main.rs`.
 - GPUI's snapshots churn; `gpui-kit` pins one. Upgrade deliberately.
 
@@ -116,6 +123,7 @@ There are no automated tests, so verify by running things:
 - **Driving the UI:** System Events `click at` does not reach GPUI controls. Post real mouse events (a small Swift `CGEvent` helper) at screen points: window origin from `osascript ... position of window 1`, screenshot pixels / 2 = points. These land on whatever window is under the cursor, so check the app is frontmost in the same command, and never automate against a window you can't see. Activation is flaky; a missed click usually means the window wasn't key.
 - **Renderer, style or shader changes:** there is no golden image check any more. Render a short clip through the headless export example before and after, and compare frames. When a change is meant to alter the look, say so.
 - **Export changes:** export a short generated clip (`ffmpeg -f lavfi -i testsrc2=s=1280x720:r=30:d=4` plus a sine audio input) and a **long** one (a minute at 1080p: anything that moves a lot of data should be tried for length), check the results play and have audio, test a clip without audio, a non-video input and a relative output path, and test cancel (no leftover `.part` file, `pgrep ffmpeg` finds nothing). Test the **packaged** build too (mount the `.dmg`).
+- **Trim and crop changes:** the maths has unit tests (`cargo test -p zyan-engine`). Export a clip with the headless example and an `edit.json` (`{"crop":{"format":"reel"},"trim":[5,9]}`), check duration, size and audio, and compare a frame with the same moment of an untrimmed export (`ffmpeg ... -lavfi psnr`).
 - **Playback changes:** play a clip with audio and one without, seek while playing, let it loop, try a portrait phone video and a clip whose audio is shorter than its picture.
 - **Persistence:** save something, quit, relaunch, and check it is still there. Set `ZYAN_USER_DATA` to a scratch folder to avoid touching real data.
 

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod controls;
+mod crop;
 mod presets;
 mod transport;
 
@@ -16,6 +17,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use zyan_engine::edit::Edit;
 use zyan_engine::export::{ExportOptions, ExportState, Exports, Status};
 use zyan_engine::ffmpeg::{self, Frame};
 use zyan_engine::render::{Params, Renderer, Style};
@@ -89,6 +91,14 @@ pub struct Zyan {
     closed: HashSet<Group>,
     /// Tighter spacing in the Controls tab.
     compact: bool,
+    /// The trim and crop applied before the look.
+    edit: Edit,
+    /// The crop window is being adjusted over the whole frame.
+    cropping: bool,
+    crop_drag: Option<crop::CropDrag>,
+    zoom: Entity<SliderState>,
+    /// Size of the picture on screen (the crop's, or the whole frame while cropping).
+    frame_size: (u32, u32),
     panel_width: f32,
     /// The resize handle is being dragged.
     resizing: bool,
@@ -179,13 +189,20 @@ impl Zyan {
             }
         })
         .detach();
+        let zoom = cx.new(|_| SliderState::new().min(1.0).max(zyan_engine::edit::MAX_ZOOM as f32).step(0.01).default_value(1.0));
+        cx.subscribe_in(&zoom, window, |this: &mut Self, _, ev: &SliderEvent, window, cx| {
+            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
+                this.set_zoom(*v as f64, window, cx);
+            }
+        })
+        .detach();
         let (renderer, error) = match Renderer::new() {
             Ok(r) => (Some(r), None),
             Err(e) => (None, Some(format!("{}: {e}", Key::ErrorGpu.text(lang)))),
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -244,14 +261,19 @@ impl Zyan {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
+                    self.edit = Edit::default();
+                    self.cropping = false;
+                    self.frame_size = (width, height);
+                    self.zoom.update(cx, |s, cx| s.set_value(1.0, window, cx));
                     self.seek.update(cx, |s, cx| {
                         s.set_max(duration.max(0.001) as f32, window, cx);
                         s.set_value(0.0, window, cx);
                     });
                 }
             }
-            Event::Frame { time, image } => {
+            Event::Frame { time, image, width, height } => {
                 self.time = time;
+                self.frame_size = (width, height);
                 self.seek.update(cx, |s, cx| s.set_value(time as f32, window, cx));
                 if let Some(old) = self.image.replace(image) {
                     let _ = window.drop_image(old);
@@ -372,14 +394,13 @@ impl Zyan {
 
     fn stage(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match (&self.source, &self.image) {
-            (Some(source), Some(image)) => {
-                // fit the picture into what the panel and transport bar leave
-                let view = window.viewport_size();
-                let avail_w = (view.width - px(self.panel_width + HANDLE_WIDTH + PANEL_MARGIN + STAGE_PAD * 2.0)).max(px(0.));
-                let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
-                let aspect = source.width as f32 / source.height as f32;
-                let w = avail_w.min(avail_h * aspect);
-                img(image.clone()).w(w).h(w / aspect).rounded(px(R_SM)).into_any_element()
+            (Some(_), Some(image)) => {
+                let (w, h) = self.picture_size(window);
+                if self.cropping {
+                    self.crop_picture(image, w, h, cx).into_any_element()
+                } else {
+                    img(image.clone()).w(w).h(h).rounded(px(R_SM)).into_any_element()
+                }
             }
             _ => self.empty_state(cx).into_any_element(),
         };
@@ -420,6 +441,7 @@ impl Zyan {
             .when(self.source.is_none(), |d| {
                 d.child(div().absolute().top(px(8.)).right(px(12.)).child(icon_button("settings-empty", icon("settings"), self.t(Key::SettingsTitle)).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))))
             })
+            .when(self.cropping, |d| d.child(self.crop_toolbar(cx)))
             .when(self.source.is_some(), |d| d.child(self.transport(cx)))
             .when(self.loading, |d| d.child(self.loading_overlay()))
             .when_some(self.error.clone(), |d, message| d.child(self.error_banner(message, cx)))
@@ -565,7 +587,8 @@ impl Zyan {
                     input_path: source.path.to_string_lossy().into_owned(),
                     output_path: out.to_string_lossy().into_owned(),
                     params: this.params.clone(),
-                    height: Some(this.export_height),
+                    edit: this.edit,
+                    short_side: Some(this.export_height),
                     fps: (this.export_fps > 0).then_some(this.export_fps as f64),
                 };
                 match this.exports.start(opts) {
@@ -638,6 +661,7 @@ impl Zyan {
             .child(heading(self.t(Key::ExportFps)))
             .child(self.choice("fps", &fps, self.export_fps, cx, |this, v| this.export_fps = v))
             .when_some(self.export_summary(), |d, summary| d.child(div().mt_3().text_xs().text_color(rgb(MUTED)).child(summary)))
+            .when(self.upscales(), |d| d.child(div().mt_1().text_xs().text_color(rgb(0xe0b25c)).child(self.t(Key::ExportUpscale))))
             .child(
                 div()
                     .id("export")
@@ -659,11 +683,18 @@ impl Zyan {
     /// What the file will be: size, frame rate and length, from the choices above.
     fn export_summary(&self) -> Option<String> {
         let source = self.source.as_ref()?;
-        let height = self.export_height;
-        let width = ((source.width as f64 * height as f64 / source.height as f64) / 2.0).round() as u32 * 2;
+        let (width, height) = self.edit.crop.output_size(source.width, source.height, self.export_height);
+        let (start, end) = self.edit.range(source.duration);
         let fps = if self.export_fps > 0 { self.export_fps as f64 } else { source.fps };
         let fps = if (fps - fps.round()).abs() < 0.01 { format!("{}", fps.round()) } else { format!("{fps:.2}") };
-        Some(format!("{width} × {height} · {fps} fps · {}", transport::clock(source.duration)))
+        Some(format!("{width} × {height} · {fps} fps · {}", transport::clock(end - start)))
+    }
+
+    /// The crop leaves fewer pixels than the output has, so the picture is enlarged and gets soft.
+    fn upscales(&self) -> bool {
+        let Some(source) = self.source.as_ref() else { return false };
+        let window = self.edit.crop.rect(source.width, source.height);
+        window.w.min(window.h) < self.export_height
     }
 
     /// The card under the button: progress while running, then the result.
@@ -747,7 +778,8 @@ impl Zyan {
             })
     }
 
-    fn finish_resize(&mut self) {
+    fn finish_drags(&mut self) {
+        self.crop_drag = None;
         if std::mem::take(&mut self.resizing) {
             settings::set("panelWidth", self.panel_width.into());
         }
@@ -790,6 +822,9 @@ impl Render for Zyan {
             .text_color(rgb(TEXT))
             .when(self.resizing, |d| d.cursor_col_resize())
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                if this.crop_drag.is_some() {
+                    this.drag_crop(e.position, window, cx);
+                }
                 if this.resizing {
                     // the panel sits against the right margin, so its width is what is left of the pointer
                     let width = window.viewport_size().width - e.position.x - px(PANEL_MARGIN + HANDLE_WIDTH / 2.0);
@@ -797,8 +832,8 @@ impl Render for Zyan {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_resize()))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_resize()))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
             .child(self.stage(window, cx))
             .when(has_panel, |d| {
                 d.child(

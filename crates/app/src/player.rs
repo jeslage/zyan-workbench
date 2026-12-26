@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::RenderImage;
 use zyan_engine::decoder::{Decoder, VideoFrame};
+use zyan_engine::edit::{Crop, Edit};
 use zyan_engine::render::{Params, Renderer};
 
 use crate::app::bgra_image;
@@ -26,11 +27,17 @@ pub enum Command {
     /// Show the untouched frame instead of the effect.
     Original(bool),
     Mute(bool),
+    /// Trim and crop; takes effect on the picture at once.
+    Edit(Box<Edit>),
+    /// The crop window is being dragged: show the whole frame, untouched.
+    Adjusting(bool),
 }
 
 pub enum Event {
+    /// `width` and `height` are the video's own upright size.
     Loaded { width: u32, height: u32, duration: f64, fps: f64, has_audio: bool },
-    Frame { time: f64, image: Arc<RenderImage> },
+    /// `width` and `height` are the picture's (the crop's) size.
+    Frame { time: f64, image: Arc<RenderImage>, width: u32, height: u32 },
     Playing(bool),
     Error(String),
 }
@@ -59,6 +66,8 @@ struct Worker {
     params: Params,
     looping: bool,
     original: bool,
+    edit: Edit,
+    adjusting: bool,
     playing: bool,
     /// The frame on screen; paused re-renders start from it.
     current: Option<VideoFrame>,
@@ -75,7 +84,7 @@ struct Worker {
 impl Worker {
     fn new(events: async_channel::Sender<Event>) -> Worker {
         let renderer = Renderer::new();
-        let mut worker = Worker { events, renderer: None, decoder: None, params: Params::default(), looping: true, original: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: true, audio_done: false };
+        let mut worker = Worker { events, renderer: None, decoder: None, params: Params::default(), looping: true, original: false, edit: Edit::default(), adjusting: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: true, audio_done: false };
         match renderer {
             Ok(r) => worker.renderer = Some(r),
             Err(e) => worker.send(Event::Error(e)),
@@ -170,6 +179,20 @@ impl Worker {
                 self.original = on;
                 self.show_current(false)
             }
+            Command::Edit(edit) => {
+                let crop_changed = edit.crop != self.edit.crop;
+                self.edit = *edit;
+                // while adjusting, the screen shows the whole frame whatever the crop, and a trim needs no redraw
+                if crop_changed && !self.adjusting {
+                    self.apply_edit()
+                } else {
+                    Ok(())
+                }
+            }
+            Command::Adjusting(on) => {
+                self.adjusting = on;
+                self.apply_edit()
+            }
             Command::Mute(on) => {
                 self.muted = on;
                 if let Some(audio) = &self.audio {
@@ -200,12 +223,14 @@ impl Worker {
         self.set_playing(false);
         self.current = None;
         self.next = None;
+        self.edit = Edit::default();
+        self.adjusting = false;
         let decoder = Decoder::open(&path.to_string_lossy(), PREVIEW_HEIGHT)?;
         self.audio = Audio::open(&path.to_string_lossy());
         if let Some(audio) = &self.audio {
             audio.set_muted(self.muted);
         }
-        self.send(Event::Loaded { width: decoder.width, height: decoder.height, duration: decoder.duration, fps: decoder.fps, has_audio: self.audio.is_some() });
+        self.send(Event::Loaded { width: decoder.source_width, height: decoder.source_height, duration: decoder.duration, fps: decoder.fps, has_audio: self.audio.is_some() });
         self.decoder = Some(decoder);
         self.seek(0.0)
     }
@@ -217,24 +242,48 @@ impl Worker {
         self.current = frame;
         if self.playing {
             self.restart_clock();
-            self.next = self.decoder.as_mut().and_then(|d| d.next_frame().ok().flatten());
+            self.next = self.next_in_range().ok().flatten();
         }
         self.show_current(true)
     }
 
     fn play(&mut self) -> Result<(), String> {
-        let Some(decoder) = &mut self.decoder else { return Ok(()) };
-        let at_end = self.current.as_ref().is_some_and(|f| decoder.duration > 0.0 && f.time >= decoder.duration - 1.5 / decoder.fps);
-        if at_end || self.current.is_none() {
-            self.seek(0.0)?;
+        let Some(decoder) = &self.decoder else { return Ok(()) };
+        let (start, end) = self.range();
+        let half = 1.5 / decoder.fps;
+        // from outside the range, or from its last frame, play starts at the beginning of the range
+        let outside = self.current.as_ref().is_none_or(|f| f.time < start - half || f.time >= end - half);
+        if outside {
+            self.seek(start)?;
         }
-        let Some(decoder) = &mut self.decoder else { return Ok(()) };
         if self.next.is_none() {
-            self.next = decoder.next_frame()?;
+            self.next = self.next_in_range()?;
         }
         self.restart_clock();
         self.set_playing(true);
         Ok(())
+    }
+
+    /// The stretch that plays: the trim, else the whole video.
+    fn range(&self) -> (f64, f64) {
+        self.decoder.as_ref().map_or((0.0, 0.0), |d| self.edit.range(d.duration))
+    }
+
+    /// The next frame to show, or `None` once playback reaches the end of the video or of the trim.
+    fn next_in_range(&mut self) -> Result<Option<VideoFrame>, String> {
+        let end = self.range().1;
+        let Some(decoder) = &mut self.decoder else { return Ok(None) };
+        let half = 0.5 / decoder.fps;
+        Ok(decoder.next_frame()?.filter(|f| f.time < end - half))
+    }
+
+    /// Applies the crop (the whole frame while it is being adjusted) and redraws the frame on screen.
+    fn apply_edit(&mut self) -> Result<(), String> {
+        let crop = if self.adjusting { Crop::default() } else { self.edit.crop };
+        let Some(decoder) = &mut self.decoder else { return Ok(()) };
+        decoder.set_crop(crop)?;
+        let at = self.current.as_ref().map_or(0.0, |f| f.time);
+        self.seek(at)
     }
 
     /// Starts the clock (and the sound) from the frame on screen.
@@ -251,8 +300,7 @@ impl Worker {
     fn step(&mut self) {
         let Some(mut frame) = self.next.take() else { return };
         loop {
-            let Some(decoder) = &mut self.decoder else { return };
-            match decoder.next_frame() {
+            match self.next_in_range() {
                 Ok(Some(following)) => {
                     let late = self.remaining(following.time).is_zero();
                     if late {
@@ -276,9 +324,9 @@ impl Worker {
         if self.next.is_none() {
             // end of the file
             if self.looping {
-                let _ = self.seek(0.0);
+                let _ = self.seek(self.range().0);
                 self.restart_clock();
-                self.next = self.decoder.as_mut().and_then(|d| d.next_frame().ok().flatten());
+                self.next = self.next_in_range().ok().flatten();
             } else {
                 self.set_playing(false);
             }
@@ -292,8 +340,8 @@ impl Worker {
             renderer.reset_history();
         }
         let (w, h) = (decoder.width, decoder.height);
-        let pixels = if self.original { frame.rgba.clone() } else { renderer.render(&frame.rgba, w, h, &self.params, frame.time, frame.time) };
-        self.send(Event::Frame { time: frame.time, image: bgra_image(pixels, w, h) });
+        let pixels = if self.original || self.adjusting { frame.rgba.clone() } else { renderer.render(&frame.rgba, w, h, &self.params, frame.time, frame.time) };
+        self.send(Event::Frame { time: frame.time, image: bgra_image(pixels, w, h), width: w, height: h });
         Ok(())
     }
 }
