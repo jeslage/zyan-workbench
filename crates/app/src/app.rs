@@ -30,7 +30,11 @@ use gpui_kit::component::{Icon, Sizable as _};
 use crate::theme::*;
 
 const VIDEO_EXTENSIONS: [&str; 9] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "ogv"];
-const PANEL_WIDTH: f32 = 332.0;
+/// The panel's width is draggable between these; the minimum keeps two preset cards side by side.
+const PANEL_MIN: f32 = 332.0;
+const PANEL_MAX: f32 = 520.0;
+/// The strip between stage and panel that is dragged to resize.
+const HANDLE_WIDTH: f32 = 8.0;
 const PANEL_MARGIN: f32 = 12.0;
 const STAGE_PAD: f32 = 24.0;
 /// The transport bar (56) plus its margin (12).
@@ -85,6 +89,9 @@ pub struct Zyan {
     closed: HashSet<Group>,
     /// Tighter spacing in the Controls tab.
     compact: bool,
+    panel_width: f32,
+    /// The resize handle is being dragged.
+    resizing: bool,
     /// The setting being typed into, and its text field.
     editing: Option<&'static str>,
     value_input: Entity<InputState>,
@@ -178,7 +185,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -368,7 +375,7 @@ impl Zyan {
             (Some(source), Some(image)) => {
                 // fit the picture into what the panel and transport bar leave
                 let view = window.viewport_size();
-                let avail_w = (view.width - px(PANEL_WIDTH + PANEL_MARGIN * 2.0 + STAGE_PAD * 2.0)).max(px(0.));
+                let avail_w = (view.width - px(self.panel_width + HANDLE_WIDTH + PANEL_MARGIN + STAGE_PAD * 2.0)).max(px(0.));
                 let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
                 let aspect = source.width as f32 / source.height as f32;
                 let w = avail_w.min(avail_h * aspect);
@@ -740,6 +747,12 @@ impl Zyan {
             })
     }
 
+    fn finish_resize(&mut self) {
+        if std::mem::take(&mut self.resizing) {
+            settings::set("panelWidth", self.panel_width.into());
+        }
+    }
+
     fn panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.tab {
             Tab::Controls => self.controls_tab(cx).into_any_element(),
@@ -748,7 +761,7 @@ impl Zyan {
         };
         div()
             .relative()
-            .w(px(PANEL_WIDTH))
+            .w(px(self.panel_width))
             .my(px(PANEL_MARGIN))
             .mr(px(PANEL_MARGIN))
             .flex()
@@ -769,7 +782,35 @@ impl Zyan {
 impl Render for Zyan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_thumbs(window);
-        self.with_shortcuts(div(), cx).size_full().flex().bg(rgb(BG)).text_color(rgb(TEXT)).child(self.stage(window, cx)).when(self.source.is_some(), |d| d.child(self.panel(cx)))
+        let has_panel = self.source.is_some();
+        self.with_shortcuts(div(), cx)
+            .size_full()
+            .flex()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .when(self.resizing, |d| d.cursor_col_resize())
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                if this.resizing {
+                    // the panel sits against the right margin, so its width is what is left of the pointer
+                    let width = window.viewport_size().width - e.position.x - px(PANEL_MARGIN + HANDLE_WIDTH / 2.0);
+                    this.panel_width = (width / px(1.0)).clamp(PANEL_MIN, PANEL_MAX);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_resize()))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_resize()))
+            .child(self.stage(window, cx))
+            .when(has_panel, |d| {
+                d.child(
+                    div()
+                        .id("panel-handle")
+                        .w(px(HANDLE_WIDTH))
+                        .flex_none()
+                        .cursor_col_resize()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.resizing = true)),
+                )
+                .child(self.panel(cx))
+            })
     }
 }
 

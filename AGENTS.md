@@ -97,7 +97,8 @@ All user-facing text lives in `crates/app/src/strings.in` as `Key => ("English",
 - Icons: gpui-kit embeds only a small default set. Add other Lucide SVGs to `crates/app/assets/icons/` and list them in `icons.rs`; use `icons::icon(name)` (the kit's `Icon`, so it takes the surrounding text colour; a bare `svg()` does not).
 - Pictures are shown as `RenderImage` in BGRA; `bgra_image` converts. Hand old images back with `window.drop_image` or memory grows.
 - `Slider::set_value` emits no event, so syncing sliders from state doesn't loop.
-- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar.
+- Keyboard shortcuts bind in context `Zyan && !Input` so text fields keep the space bar (Space, arrows for 1 s, Shift+arrows for 5 s, `,` and `.` for single frames).
+- A tooltip is built once when the pointer arrives, so a button whose meaning changes (play/pause, mute) passes a `LiveTip` that looks its text up each time it is drawn. The panel width is draggable (332 to 520 px) and saved in settings.json; dialogs take their colours from the theme override in `main.rs`.
 - GPUI's snapshots churn; `gpui-kit` pins one. Upgrade deliberately.
 
 ## Conventions

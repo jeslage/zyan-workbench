@@ -15,6 +15,11 @@ fn main() {
         init(cx);
         app::bind_keys(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        // dialogs and popovers take the app's panel look instead of the library's dark theme
+        let theme = Theme::global_mut(cx);
+        theme.colors.background = rgb(theme::PANEL).into();
+        theme.colors.border = rgb(theme::LINE).into();
+        theme.radius_lg = px(theme::R_LG);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("zyan".into()),

@@ -17,7 +17,7 @@ use crate::settings;
 use crate::i18n::{self, Key, Lang};
 use crate::theme::*;
 use crate::icons::{icon, icon_sm};
-use crate::tooltip::text_tip;
+use crate::tooltip::{text_tip, Tip};
 
 pub(super) fn hex_to_hsla(hex: &str) -> Hsla {
     rgb(u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0)).into()
@@ -44,7 +44,7 @@ fn decimals(step: f64) -> usize {
     (-step.log10()).ceil().max(0.0) as usize
 }
 
-pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip: &'static str) -> Stateful<Div> {
+pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip: impl Tip) -> Stateful<Div> {
     div()
         .id(id)
         .w(px(30.))
@@ -58,7 +58,7 @@ pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip
         .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(0xffffff)))
         .active(|s| s.bg(rgb(PRESSED)))
         .child(glyph)
-        .tooltip(text_tip(tip))
+        .tooltip(tip.builder())
 }
 
 impl Zyan {
