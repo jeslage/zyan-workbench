@@ -50,6 +50,7 @@ struct Source {
     width: u32,
     height: u32,
     duration: f64,
+    fps: f64,
     has_audio: bool,
 }
 
@@ -104,6 +105,7 @@ pub struct Zyan {
     thumbs_dirty: bool,
     exports: Exports,
     export: ExportState,
+    export_started: Option<std::time::Instant>,
     export_height: u32,
     /// 0 keeps the source's frame rate.
     export_fps: u32,
@@ -176,7 +178,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -229,11 +231,11 @@ impl Zyan {
 
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Loaded { width, height, duration, has_audio } => {
+            Event::Loaded { width, height, duration, fps, has_audio } => {
                 self.loading = false;
                 if let Some(path) = self.pending.take() {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.source = Some(Source { path, name, width, height, duration, has_audio });
+                    self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
                     self.seek.update(cx, |s, cx| {
                         s.set_max(duration.max(0.001) as f32, window, cx);
@@ -562,6 +564,7 @@ impl Zyan {
                 match this.exports.start(opts) {
                     Ok(state) => {
                         this.export = state;
+                        this.export_started = Some(std::time::Instant::now());
                         this.watch_export(cx);
                     }
                     Err(e) => this.flash(&i18n::fill(this.t(Key::ExportToast), &[("error", &e)]), cx),
@@ -618,14 +621,6 @@ impl Zyan {
         let heading = |text: &'static str| div().text_xs().text_color(rgb(MUTED)).pt_3().pb_1().child(text.to_uppercase());
         let heights = [720, 1080, 1440].map(|h| (h, format!("{h}p")));
         let fps = [(0, self.t(Key::ExportSource).to_string()), (24, "24".into()), (30, "30".into()), (60, "60".into())];
-        let state = &self.export;
-        let status = match state.status {
-            Status::Idle => None,
-            Status::Running => Some(i18n::fill(self.t(Key::ExportRunning), &[("name", &state.name), ("n", &format!("{}", (state.progress * 100.0).round()))])),
-            Status::Done => Some(i18n::fill(self.t(Key::ExportSaved), &[("file", Path::new(&state.output_path).file_name().and_then(|n| n.to_str()).unwrap_or(""))])),
-            Status::Error => Some(i18n::fill(self.t(Key::ExportFailedWith), &[("error", state.error.as_deref().unwrap_or("").lines().next().unwrap_or(""))])),
-        };
-        let button = |id: &'static str, label: &'static str| div().id(id).px_3().py(px(6.)).rounded(px(8.)).bg(rgb(FIELD)).text_sm().cursor_pointer().active(|s| s.opacity(0.8)).text_color(rgb(TEXT_SOFT)).hover(|s| s.bg(rgb(TAB_ON))).child(label);
         let ready = self.source.is_some() && !running;
         div()
             .flex()
@@ -635,12 +630,13 @@ impl Zyan {
             .child(self.choice("height", &heights, self.export_height, cx, |this, v| this.export_height = v))
             .child(heading(self.t(Key::ExportFps)))
             .child(self.choice("fps", &fps, self.export_fps, cx, |this, v| this.export_fps = v))
+            .when_some(self.export_summary(), |d, summary| d.child(div().mt_3().text_xs().text_color(rgb(MUTED)).child(summary)))
             .child(
                 div()
                     .id("export")
-                    .mt_4()
+                    .mt_3()
                     .py(px(9.))
-                    .rounded(px(10.))
+                    .rounded(px(R_MD + 2.))
                     .flex()
                     .justify_center()
                     .text_sm()
@@ -650,36 +646,97 @@ impl Zyan {
                     .child(self.t(Key::ExportButton)),
             )
             .when(self.source.is_none(), |d| d.child(div().mt_3().text_xs().text_color(rgb(FAINT)).child(self.t(Key::ExportNeedFile))))
-            .when_some(status, |d, status| {
-                let failed = state.status == Status::Error;
-                d.child(
-                    div()
-                        .mt_4()
-                        .p_3()
-                        .rounded(px(10.))
-                        .bg(rgb(FIELD))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(div().text_sm().text_color(rgb(if failed { DANGER } else { TEXT_SOFT })).child(status))
-                        .when(running, |d| {
-                            d.child(div().h(px(4.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().bg(rgb(ACCENT)).w(relative(state.progress as f32))))
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .when(state.status == Status::Done, |d| {
-                                    let path = PathBuf::from(&state.output_path);
-                                    d.child(button("reveal", self.t(Key::ExportShowInFinder)).on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))))
-                                })
-                                .child(button("dismiss", if running { self.t(Key::ExportCancel) } else { self.t(Key::ExportDismiss) }).on_click(cx.listener(|this, _, _, cx| {
-                                    this.exports.cancel();
-                                    this.export = this.exports.state();
-                                    cx.notify();
-                                }))),
-                        ),
-                )
+            .when(self.export.status != Status::Idle, |d| d.child(self.export_status(cx)))
+    }
+
+    /// What the file will be: size, frame rate and length, from the choices above.
+    fn export_summary(&self) -> Option<String> {
+        let source = self.source.as_ref()?;
+        let height = self.export_height;
+        let width = ((source.width as f64 * height as f64 / source.height as f64) / 2.0).round() as u32 * 2;
+        let fps = if self.export_fps > 0 { self.export_fps as f64 } else { source.fps };
+        let fps = if (fps - fps.round()).abs() < 0.01 { format!("{}", fps.round()) } else { format!("{fps:.2}") };
+        Some(format!("{width} × {height} · {fps} fps · {}", transport::clock(source.duration)))
+    }
+
+    /// The card under the button: progress while running, then the result.
+    fn export_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = &self.export;
+        let running = state.status == Status::Running;
+        let failed = state.status == Status::Error;
+        let file = Path::new(&state.output_path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let text = match state.status {
+            Status::Running => i18n::fill(self.t(Key::ExportRunning), &[("name", &state.name), ("n", &format!("{}", (state.progress * 100.0).round()))]),
+            Status::Done => i18n::fill(self.t(Key::ExportSaved), &[("file", &file)]),
+            _ => i18n::fill(self.t(Key::ExportFailedWith), &[("error", state.error.as_deref().unwrap_or("").lines().next().unwrap_or(""))]),
+        };
+        // the time left follows from how far it got; too early in the run it would swing wildly
+        let timing = self.export_started.filter(|_| running).map(|started| {
+            let elapsed = started.elapsed().as_secs_f64();
+            let elapsed_text = transport::clock(elapsed);
+            if state.progress > 0.03 {
+                let left = elapsed * (1.0 - state.progress) / state.progress;
+                i18n::fill(self.t(Key::ExportTimeLeft), &[("elapsed", &elapsed_text), ("left", &transport::clock(left))])
+            } else {
+                i18n::fill(self.t(Key::ExportElapsed), &[("elapsed", &elapsed_text)])
+            }
+        });
+        let path = PathBuf::from(&state.output_path);
+        div()
+            .mt_4()
+            .p_3()
+            .rounded(px(R_MD + 2.))
+            .bg(rgb(FIELD))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(rgb(if failed { DANGER } else { TEXT_SOFT }))
+                    .when(!running, |d| d.child(div().pt(px(1.)).text_color(rgb(if failed { DANGER } else { ACCENT })).child(icon(if failed { "circle-alert" } else { "circle-check" }))))
+                    .child(div().flex_1().min_w_0().child(text))
+                    .when(state.status == Status::Done, |d| {
+                        d.child(icon_button("reveal", icon("folder-open"), self.t(Key::ExportShowInFinder)).on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))))
+                    })
+                    .when(!running, |d| {
+                        d.child(icon_button("dismiss", icon("x"), self.t(Key::ExportDismiss)).on_click(cx.listener(|this, _, _, cx| {
+                            this.exports.cancel();
+                            this.export = this.exports.state();
+                            cx.notify();
+                        })))
+                    }),
+            )
+            .when(running, |d| {
+                d.child(div().h(px(4.)).rounded_full().bg(rgb(LINE)).child(div().h_full().rounded_full().bg(rgb(ACCENT)).w(relative(state.progress as f32))))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(MUTED)).child(timing.unwrap_or_default()))
+                            .child(
+                                div()
+                                    .id("cancel-export")
+                                    .px_3()
+                                    .py(px(4.))
+                                    .rounded(px(R_MD))
+                                    .bg(rgb(HOVER))
+                                    .text_sm()
+                                    .text_color(rgb(TEXT_SOFT))
+                                    .cursor_pointer()
+                                    .active(|s| s.opacity(0.8))
+                                    .child(self.t(Key::ExportCancel))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.exports.cancel();
+                                        this.export = this.exports.state();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
             })
     }
 

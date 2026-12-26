@@ -14,13 +14,15 @@ use zyan_engine::styles;
 use super::controls::icon_button;
 use super::{Tab, Zyan};
 use crate::i18n::{self, Key};
-use crate::icons::icon;
+use crate::icons::icon_sm;
 use crate::theme::*;
 use crate::tooltip::text_tip;
 
-pub(super) const THUMB_HEIGHT: u32 = 80;
-/// Shown at half the decoded height so it stays sharp on retina screens.
-const THUMB_SHOWN: f32 = 40.0;
+/// Decoded at twice the shown height so thumbnails stay sharp on retina screens.
+pub(super) const THUMB_HEIGHT: u32 = 164;
+/// Two cards fit side by side in the panel.
+const CARD_WIDTH: f32 = 144.0;
+const CARD_GAP: f32 = 8.0;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Saved {
@@ -166,48 +168,65 @@ impl Zyan {
         }
     }
 
-    fn preset_row(&self, id: String, key: usize, label: String, params: &Params, cx: &mut Context<Self>) -> Stateful<Div> {
-        let thumb = self.thumb_source.as_ref().map(|f| f.width as f32 / f.height as f32).unwrap_or(16.0 / 9.0);
+    /// One preset as a thumbnail with its name underneath. Saved presets show rename, overwrite and delete over the thumbnail while hovered.
+    fn preset_card(&self, id: String, key: usize, label: String, params: &Params, saved_name: Option<&str>, cx: &mut Context<Self>) -> Div {
         let tag = match params.style {
             zyan_engine::render::Style::Blob => Key::StyleBlob,
             zyan_engine::render::Style::Trails => Key::StyleTrails,
         };
         let load = params.clone();
-        div()
-            .id(("preset", key))
-            .flex()
-            .items_center()
-            .gap_2()
-            .p(px(6.))
+        let active = same(params, &self.params);
+        let group = SharedString::from(format!("card-{key}"));
+        let renaming = saved_name.is_some() && self.renaming.as_deref() == saved_name;
+        let thumb = div()
+            .id(("load", key))
+            .relative()
+            .w(px(CARD_WIDTH))
+            .h(px(CARD_WIDTH * 9.0 / 16.0))
             .rounded(px(R_MD))
-            .bg(rgb(if same(params, &self.params) { TAB_ON } else { FIELD }))
-            .child(
-                div()
-                    .id(("load", key))
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer().active(|s| s.opacity(0.8))
-                    .child(
-                        div()
-                            .w(px(THUMB_SHOWN * thumb.clamp(0.6, 1.8)))
-                            .h(px(THUMB_SHOWN))
-                            .flex_none()
-                            .rounded(px(R_SM - 1.))
-                            .overflow_hidden()
-                            .bg(rgb(BG))
-                            .when_some(self.thumbs.get(&id).cloned(), |d, image| d.child(img(image).size_full().object_fit(ObjectFit::Cover))),
-                    )
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().text_color(rgb(LABEL)).child(label))
-                    .tooltip({
-                        let text = self.t(Key::PresetsLoad);
-                        text_tip(text)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| this.apply(load.clone(), window, cx))),
-            )
-            .child(div().text_xs().text_color(rgb(FAINT)).child(self.t(tag)))
+            .overflow_hidden()
+            .border_2()
+            .border_color(rgb(if active { ACCENT } else { LINE }))
+            .bg(rgb(FIELD))
+            .cursor_pointer()
+            .active(|s| s.opacity(0.85))
+            .when_some(self.thumbs.get(&id).cloned(), |d, image| d.child(img(image).size_full().object_fit(ObjectFit::Cover)))
+            .child(div().absolute().left(px(5.)).bottom(px(5.)).px(px(6.)).py(px(1.)).rounded_full().bg(rgba(0x000000a0)).text_xs().text_color(rgb(TEXT_SOFT)).child(self.t(tag)))
+            .tooltip(text_tip(self.t(Key::PresetsLoad)))
+            .on_click(cx.listener(move |this, _, window, cx| this.apply(load.clone(), window, cx)));
+        let thumb = match saved_name {
+            Some(name) => {
+                let (overwrite_name, rename_name, delete_name) = (name.to_string(), name.to_string(), name.to_string());
+                thumb.child(
+                    div()
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(4.))
+                        .flex()
+                        .rounded(px(R_SM))
+                        .bg(rgba(0x000000b0))
+                        .occlude()
+                        .opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .child(icon_button(("overwrite", key), icon_sm("arrow-down-to-line"), self.t(Key::PresetsOverwrite)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, _, cx| this.overwrite_preset(&overwrite_name, cx))))
+                        .child(icon_button(("rename", key), icon_sm("pencil"), self.t(Key::PresetsRename)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_name, window, cx))))
+                        .child(icon_button(("delete", key), icon_sm("trash"), self.t(Key::PresetsDelete)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(delete_name.clone(), window, cx)))),
+                )
+            }
+            None => thumb,
+        };
+        div()
+            .group(group)
+            .w(px(CARD_WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(thumb)
+            .child(if renaming {
+                div().child(Input::new(&self.rename_input)).into_any_element()
+            } else {
+                div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(LABEL)).child(label).into_any_element()
+            })
     }
 
     pub(super) fn presets_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -216,22 +235,9 @@ impl Zyan {
         let can_save = !name.trim().is_empty();
         let heading = |key: Key| div().text_xs().text_color(rgb(MUTED)).pt_4().pb_1().child(self.t(key).to_uppercase());
 
-        let mine: Vec<_> = self.saved.iter().enumerate().map(|(i, p)| {
-            let mut row = self.preset_row(format!("c:{}", p.name), i, p.name.clone(), &p.params, cx);
-            let (overwrite_name, rename_name, delete_name) = (p.name.clone(), p.name.clone(), p.name.clone());
-            let editing = self.renaming.as_deref() == Some(p.name.as_str());
-            if editing {
-                row = row.child(div().flex_1().child(Input::new(&self.rename_input)));
-            }
-            row.child(
-                div()
-                    .flex()
-                    .child(icon_button(("overwrite", i), icon("arrow-down-to-line"), self.t(Key::PresetsOverwrite)).on_click(cx.listener(move |this, _, _, cx| this.overwrite_preset(&overwrite_name, cx))))
-                    .child(icon_button(("rename", i), icon("pencil"), self.t(Key::PresetsRename)).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_name, window, cx))))
-                    .child(icon_button(("delete", i), icon("trash"), self.t(Key::PresetsDelete)).on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(delete_name.clone(), window, cx)))),
-            )
-        }).collect();
-        let built_in: Vec<_> = styles::STYLES.iter().flat_map(|s| styles::presets(*s)).enumerate().map(|(i, (n, p))| self.preset_row(format!("b:{n}"), 1000 + i, self.t(i18n::preset(n)).to_string(), &p, cx)).collect();
+        let mine: Vec<_> = self.saved.iter().enumerate().map(|(i, p)| self.preset_card(format!("c:{}", p.name), i, p.name.clone(), &p.params, Some(&p.name), cx)).collect();
+        let built_in: Vec<_> = styles::STYLES.iter().flat_map(|s| styles::presets(*s)).enumerate().map(|(i, (n, p))| self.preset_card(format!("b:{n}"), 1000 + i, self.t(i18n::preset(n)).to_string(), &p, None, cx)).collect();
+        let grid = |cards: Vec<Div>| div().flex().flex_wrap().gap(px(CARD_GAP)).children(cards);
 
         div()
             .flex()
@@ -259,9 +265,9 @@ impl Zyan {
             )
             .child(heading(Key::PresetsMine))
             .when(self.saved.is_empty(), |d| d.child(div().text_xs().text_color(rgb(FAINT)).child(self.t(Key::PresetsEmpty))))
-            .children(mine)
+            .when(!self.saved.is_empty(), |d| d.child(grid(mine)))
             .child(heading(Key::PresetsBuiltInTitle))
-            .children(built_in)
+            .child(grid(built_in))
     }
 
     pub(super) fn wire_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {

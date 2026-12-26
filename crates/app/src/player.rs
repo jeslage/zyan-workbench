@@ -29,7 +29,7 @@ pub enum Command {
 }
 
 pub enum Event {
-    Loaded { width: u32, height: u32, duration: f64, has_audio: bool },
+    Loaded { width: u32, height: u32, duration: f64, fps: f64, has_audio: bool },
     Frame { time: f64, image: Arc<RenderImage> },
     Playing(bool),
     Error(String),
@@ -205,7 +205,7 @@ impl Worker {
         if let Some(audio) = &self.audio {
             audio.set_muted(self.muted);
         }
-        self.send(Event::Loaded { width: decoder.width, height: decoder.height, duration: decoder.duration, has_audio: self.audio.is_some() });
+        self.send(Event::Loaded { width: decoder.width, height: decoder.height, duration: decoder.duration, fps: decoder.fps, has_audio: self.audio.is_some() });
         self.decoder = Some(decoder);
         self.seek(0.0)
     }

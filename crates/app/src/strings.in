@@ -84,6 +84,8 @@ strings! {
     ExportCancel => ("Cancel", "Abbrechen"),
     ExportToast => ("Export failed: {error}", "Export fehlgeschlagen: {error}"),
     ExportRunning => ("Exporting {name} · {n}%", "Export von {name} · {n} %"),
+    ExportElapsed => ("{elapsed} elapsed", "{elapsed} vergangen"),
+    ExportTimeLeft => ("{elapsed} elapsed · about {left} left", "{elapsed} vergangen · noch ca. {left}"),
     ExportSaved => ("Saved {file}", "{file} gespeichert"),
     ExportShowInFinder => ("Show in Finder", "Im Finder zeigen"),
     ExportDismiss => ("Dismiss", "Schließen"),
