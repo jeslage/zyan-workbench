@@ -149,6 +149,22 @@ pub fn frame_at(input: &str, time: f64, height: u32) -> Result<Frame, String> {
     Ok(Frame { width: info.width, height: info.height, rgba: out.stdout })
 }
 
+/// The frame nearest `time`, scaled to cover `width`x`height` and cut to exactly that: a tile for the timeline.
+/// Takes the size as given so no probe is needed, which keeps a row of these quick.
+pub fn tile_at(input: &str, time: f64, width: u32, height: u32) -> Result<Frame, String> {
+    let filter = format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}");
+    let out = Command::new(path()?)
+        // no accurate seek: the keyframe at or before `time` is as good for a thumbnail and saves decoding up to it
+        .args(["-v", "error", "-noaccurate_seek", "-ss", &format!("{time:.3}"), "-i", input, "-frames:v", "1", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.stdout.len() != (width * height * 4) as usize {
+        return Err("No frame could be decoded".into());
+    }
+    Ok(Frame { width, height, rgba: out.stdout })
+}
+
 /// Encodes one raw RGBA frame (top row first) from stdin to an image file; the format follows the extension (`.png`, `.jpg`).
 pub fn spawn_still_encoder(output: &str, width: u32, height: u32) -> Result<Child, String> {
     let mut cmd = Command::new(path()?);

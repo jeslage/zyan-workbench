@@ -1,13 +1,11 @@
-//! Trim and crop: the in/out points on the seek bar, and the crop mode where the window to keep is dragged over the whole frame.
+//! Trim and crop: the in/out points (handles on the timeline), and the crop mode where the window to keep is dragged over the whole frame.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::edit::{Crop, Format, MAX_ZOOM, MIN_TRIM};
 
-use super::controls::icon_button;
-use super::{Zyan, HANDLE_WIDTH, PANEL_MARGIN, STAGE_PAD, TRANSPORT_HEIGHT};
+use super::{Zyan, HANDLE_WIDTH, PANEL_MARGIN, STAGE_PAD, TITLE_HEIGHT, TRANSPORT_HEIGHT};
 use crate::i18n::Key;
-use crate::icons::icon;
 use crate::player::Command;
 use crate::theme::*;
 
@@ -32,7 +30,7 @@ impl Zyan {
         self.player.send(Command::Edit(Box::new(self.edit)));
     }
 
-    fn duration(&self) -> f64 {
+    pub(super) fn duration(&self) -> f64 {
         self.source.as_ref().map_or(0.0, |s| s.duration)
     }
 
@@ -59,13 +57,6 @@ impl Zyan {
         let end = self.time.clamp(MIN_TRIM, duration);
         let start = if end - start < MIN_TRIM { 0.0 } else { start };
         self.set_trim(start, end, cx);
-    }
-
-    pub(super) fn clear_trim(&mut self, cx: &mut Context<Self>) {
-        self.checkpoint(false);
-        self.edit.trim = None;
-        self.push_edit();
-        cx.notify();
     }
 
     pub(super) fn toggle_crop(&mut self, cx: &mut Context<Self>) {
@@ -113,14 +104,20 @@ impl Zyan {
         !self.edit.crop.is_identity()
     }
 
-    /// How big the picture is drawn: as large as fits beside the panel and above the transport bar.
+    /// How big the picture is drawn: as large as fits beside the panel, below the title and above the transport bar.
     pub(super) fn picture_size(&self, window: &Window) -> (Pixels, Pixels) {
         let (fw, fh) = self.frame_size;
         let view = window.viewport_size();
+        let aspect = fw.max(1) as f32 / fh.max(1) as f32;
+        // clean view: the picture gets the window, less the strip along the top (traffic lights) and the same at the bottom
+        if self.clean {
+            let avail_h = (view.height - px(TITLE_HEIGHT * 2.0)).max(px(0.));
+            let w = (view.width - px(24.0)).max(px(0.)).min(avail_h * aspect);
+            return (w, w / aspect);
+        }
         let list = if self.has_sidebar() { super::batch::SIDEBAR_WIDTH + 12.0 } else { 0.0 };
         let avail_w = (view.width - px(self.panel_width + HANDLE_WIDTH + PANEL_MARGIN + list + STAGE_PAD * 2.0)).max(px(0.));
-        let avail_h = (view.height - px(TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
-        let aspect = fw.max(1) as f32 / fh.max(1) as f32;
+        let avail_h = (view.height - px(TITLE_HEIGHT + TRANSPORT_HEIGHT + STAGE_PAD * 2.0)).max(px(0.));
         let w = avail_w.min(avail_h * aspect);
         (w, w / aspect)
     }
@@ -261,29 +258,5 @@ impl Zyan {
                     .child(button("crop-reset", self.t(Key::CropReset), false).on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))))
                     .child(button("crop-done", self.t(Key::CropDone), true).on_click(cx.listener(|this, _, _, cx| this.leave_crop(cx)))),
             )
-    }
-
-    /// The trimmed stretch of the seek bar, drawn under it.
-    pub(super) fn trim_marker(&self) -> Option<impl IntoElement> {
-        let duration = self.duration();
-        let (start, end) = self.edit.trim?;
-        if duration <= 0.0 {
-            return None;
-        }
-        Some(div().absolute().bottom(px(1.)).left(relative((start / duration) as f32)).w(relative(((end - start) / duration) as f32)).h(px(3.)).rounded_full().bg(rgb(ACCENT)))
-    }
-
-    /// The buttons for the crop and trim, for the transport bar.
-    pub(super) fn edit_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let trimmed = self.edit.trim.is_some();
-        let on = |d: Stateful<Div>, active: bool| d.when(active, |d| d.bg(rgb(TAB_ON)).text_color(rgb(0xffffff)));
-        div()
-            .flex()
-            .items_center()
-            .child(on(icon_button("set-in", icon("arrow-left-to-line"), self.t(Key::TrSetIn)), trimmed).on_click(cx.listener(|this, _, _, cx| this.set_in(cx))))
-            .child(on(icon_button("set-out", icon("arrow-right-to-line"), self.t(Key::TrSetOut)), trimmed).on_click(cx.listener(|this, _, _, cx| this.set_out(cx))))
-            .when(trimmed, |d| d.child(icon_button("clear-trim", icon("x"), self.t(Key::TrClearTrim)).on_click(cx.listener(|this, _, _, cx| this.clear_trim(cx)))))
-            .child(icon_button("still", icon("camera"), self.t(Key::TrStill)).on_click(cx.listener(|this, _, _, cx| this.save_still(cx))))
-            .child(on(icon_button("crop", icon("crop"), self.t(Key::TrCrop)), self.cropping || self.is_cropped()).on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx))))
     }
 }

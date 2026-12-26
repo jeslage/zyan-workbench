@@ -38,6 +38,10 @@ pub struct Decoder {
     window: Rect,
 }
 
+// The libav contexts inside (swscale's holds a raw pointer) have no thread affinity and a Decoder is only ever used by one
+// thread at a time; it is handed over whole, never shared.
+unsafe impl Send for Decoder {}
+
 fn rational(r: Rational) -> f64 {
     r.numerator() as f64 / r.denominator().max(1) as f64
 }
@@ -57,6 +61,16 @@ fn rotation_of(stream: &format::stream::Stream) -> u32 {
 impl Decoder {
     /// Opens `path`; frames come out at most `max_height` tall (even sizes).
     pub fn open(path: &str, max_height: u32) -> Result<Decoder, String> {
+        Self::open_threaded(path, max_height, 0)
+    }
+
+    /// Like `open`, but decoding on one thread: a frame comes out right after its packet instead of after a pipeline of
+    /// them has filled, which is what a single thumbnail wants.
+    pub fn open_single_thread(path: &str, max_height: u32) -> Result<Decoder, String> {
+        Self::open_threaded(path, max_height, 1)
+    }
+
+    fn open_threaded(path: &str, max_height: u32, threads: usize) -> Result<Decoder, String> {
         ff::init().map_err(|e| e.to_string())?;
         let input = format::input(path).map_err(|e| e.to_string())?;
         let stream = input.streams().best(media::Type::Video).ok_or("No video stream")?;
@@ -65,7 +79,7 @@ impl Decoder {
         let fps = Some(rational(stream.avg_frame_rate())).filter(|f| *f > 0.0).unwrap_or(30.0);
         let rotation = rotation_of(&stream);
         let mut context = ff::codec::context::Context::from_parameters(stream.parameters()).map_err(|e| e.to_string())?;
-        context.set_threading(ff::threading::Config { kind: ff::threading::Type::Frame, count: 0 });
+        context.set_threading(ff::threading::Config { kind: ff::threading::Type::Frame, count: threads });
         let decoder = context.decoder().video().map_err(|e| e.to_string())?;
         let duration = if input.duration() > 0 { input.duration() as f64 / 1_000_000.0 } else { 0.0 };
 
@@ -141,6 +155,16 @@ impl Decoder {
                 let _ = self.decoder.send_eof();
             }
         }
+    }
+
+    /// The first frame at or after the keyframe before `time`, without decoding forward to `time`: quick, and as good as
+    /// any for a thumbnail.
+    pub fn keyframe_at(&mut self, time: f64) -> Result<Option<VideoFrame>, String> {
+        let target = (time.max(0.0) * 1_000_000.0).round() as i64;
+        self.input.seek(target, ..target).map_err(|e| e.to_string())?;
+        self.decoder.flush();
+        self.draining = false;
+        self.next_frame()
     }
 
     /// Frame-exact seek: the first frame at or after `time` (the last frame when `time` is past the end).

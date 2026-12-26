@@ -146,9 +146,15 @@ There are no automated tests, so verify by running things:
 ## Git
 
 - Work on a feature branch, never directly on `main`.
-- Commit and push only when asked. Write imperative, descriptive messages.
+- Commit and push only when asked. Write imperative, descriptive messages with a Conventional Commit prefix (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`; `feat!:` for a breaking change): release-please reads them to pick the version and write the changelog. Squash-merged PRs need a conventional title.
 - Do not add `Co-Authored-By` trailers or other tool attribution to commits or PR descriptions.
 - `target/`, `binaries/` and `release/` are build output and gitignored.
+
+## Releasing and updates
+
+- `.github/workflows/release.yml`: on every push to `main`, release-please keeps a "Release x.y.z" PR open (bumps both crates, `Cargo.lock`, `CHANGELOG.md`; config in `release-please-config.json`, current version in `.release-please-manifest.json`). Merging it tags `vX.Y.Z` and creates the GitHub Release; the `build` job in the same workflow (tags made by `GITHUB_TOKEN` don't start other workflows) runs clippy and tests, `scripts/bundle.sh`, and uploads the `.dmg`, the `.zip` and `SHA256SUMS`. `.github/workflows/ci.yml` runs clippy and tests on PRs. The repo setting "Allow GitHub Actions to create pull requests" must be on.
+- `crates/app/src/update.rs`: `check()` asks the GitHub API (via system `curl`) for the latest release and offers it only when it is newer, not a draft or prerelease, and its zip and `SHA256SUMS` are attached. `install()` downloads the zip, verifies the SHA-256, unpacks it with `ditto`, checks `codesign --verify`, then starts a detached `sh` script that waits for this process to exit, swaps `zyan.app` (keeping the old one until the move worked) and opens the new one. If the swap fails it restores the old app and leaves `update/failed` next to `data/`, which the next start shows as a failed update with a manual download link.
+- The UI is in `shell.rs` (`UpdateState`, `update_banner`, top right of the dashboard). An export in progress blocks the update; a build not running from a `.app` can't replace itself and opens the release page. `ZYAN_UPDATE_URL` points the check at another release JSON (for testing with a local server). A version can be skipped (`skippedVersion` in settings.json); the manual check in the settings ignores that.
 
 ## Packaging
 

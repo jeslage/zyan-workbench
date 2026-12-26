@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Tags made with GITHUB_TOKEN don't start other workflows, so the build lives here.
+  build:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: macos-15
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets
+      - run: scripts/fetch-ffmpeg.sh
+      - run: cargo test --workspace
+      - name: Bundle
+        run: scripts/bundle.sh
+      - name: Checksums
+        working-directory: release
+        run: shasum -a 256 zyan-*-arm64.dmg zyan-*-arm64.zip > SHA256SUMS
+      - name: Attach to the release
+        run: gh release upload "$TAG" release/zyan-*-arm64.dmg release/zyan-*-arm64.zip release/SHA256SUMS --clobber

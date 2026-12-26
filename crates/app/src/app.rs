@@ -9,6 +9,7 @@ mod crop;
 mod history;
 mod still;
 mod presets;
+mod timeline;
 mod transport;
 
 pub(crate) use presets::bgra_image;
@@ -30,7 +31,7 @@ use crate::i18n::{self, Key, Lang};
 use crate::player::{Command, Event, Player};
 use crate::settings;
 use crate::icons::icon;
-use controls::icon_button;
+pub(crate) use controls::icon_button;
 use gpui_kit::component::{Icon, Sizable as _};
 use crate::theme::*;
 
@@ -42,8 +43,13 @@ const PANEL_MAX: f32 = 520.0;
 const HANDLE_WIDTH: f32 = 8.0;
 const PANEL_MARGIN: f32 = 12.0;
 const STAGE_PAD: f32 = 24.0;
-/// The transport bar (56) plus its margin (12).
-const TRANSPORT_HEIGHT: f32 = 68.0;
+/// The transport bar (112: controls and the timeline) plus its margin (12).
+const TRANSPORT_HEIGHT: f32 = 124.0;
+/// The strip along the top of the stage that holds the video name and the window drag area.
+const TITLE_HEIGHT: f32 = 36.0;
+/// The line the window's top row sits on: the 30 px buttons have their top edge level with the panel's (its margin), and the
+/// traffic lights, home button and title are centred on the same line.
+pub(crate) const TOPBAR_CENTER: f32 = PANEL_MARGIN + 15.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -64,6 +70,16 @@ struct Source {
 }
 
 pub use transport::bind_keys;
+
+/// Asks the shell to go back to the dashboard.
+pub struct Home;
+
+impl EventEmitter<Home> for Zyan {}
+
+/// Asks the shell to look for a new release now (the button in the settings).
+pub struct CheckUpdates;
+
+impl EventEmitter<CheckUpdates> for Zyan {}
 
 pub struct Zyan {
     lang: Lang,
@@ -93,7 +109,12 @@ pub struct Zyan {
     original: bool,
     /// Starts muted, so opening a video never blasts sound.
     muted: bool,
-    seek: Entity<SliderState>,
+    /// Where the timeline was last drawn, so a pointer position can be turned into a time.
+    timeline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    timeline_drag: Option<timeline::TimelineDrag>,
+    /// Thumbnails of the open video along the timeline, filled in as they are decoded.
+    strip: Vec<Option<Arc<RenderImage>>>,
+    strip_gen: u64,
     focus: FocusHandle,
     error: Option<String>,
     /// One slider per numeric setting, by `Params` field name; both styles' controls are created up front.
@@ -108,6 +129,8 @@ pub struct Zyan {
     edit: Edit,
     /// The crop window is being adjusted over the whole frame.
     cropping: bool,
+    /// Only the picture is shown: no panel, list, bars or buttons (the window keeps its size).
+    clean: bool,
     crop_drag: Option<crop::CropDrag>,
     /// Size of the picture on screen (the crop's, or the whole frame while cropping).
     frame_size: (u32, u32),
@@ -196,15 +219,6 @@ impl Zyan {
             picker
         });
         let (player, events) = Player::start();
-        let seek = cx.new(|_| SliderState::new().min(0.0).max(1.0).step(0.001).default_value(0.0));
-        cx.subscribe_in(&seek, window, |this: &mut Self, _, ev: &SliderEvent, _, cx| {
-            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
-                this.time = *v as f64;
-                this.player.send(Command::Seek(*v as f64));
-                cx.notify();
-            }
-        })
-        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 if this.update_in(cx, |this, window, cx| this.on_event(event, window, cx)).is_err() {
@@ -219,11 +233,47 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, queue: Vec::new(), batch: None, batch_dir: None, thumbs_busy: false, recent_files: load_recent_files(), loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, queue: Vec::new(), batch: None, batch_dir: None, thumbs_busy: false, recent_files: load_recent_files(), loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, timeline_bounds: Default::default(), timeline_drag: None, strip: Vec::new(), strip_gen: 0, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, clean: false, crop_drag: None, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
         zyan
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    pub fn is_exporting(&self) -> bool {
+        self.exports.state().status == Status::Running
+    }
+
+    /// Before the app quits for an update: no ffmpeg process or `.part` file may be left behind.
+    pub fn stop_for_quit(&mut self) {
+        self.exports.shutdown();
+    }
+
+    /// The tool is shown again: its shortcuts need the focus back.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
+    /// The dashboard takes over the window: stop the sound and the picture, but leave an export running.
+    pub fn pause(&mut self) {
+        if self.playing {
+            self.player.send(Command::Pause);
+        }
+    }
+
+    /// Files dropped on the window: preset files add presets; anything else is taken as a video.
+    pub fn drop_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let (presets, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(zyan_engine::presetfile::EXTENSION)));
+        if !presets.is_empty() {
+            self.import_preset_files(presets, cx);
+        }
+        if !others.is_empty() {
+            self.open_videos(others, cx);
+        }
     }
 
     fn t(&self, key: Key) -> &'static str {
@@ -255,7 +305,8 @@ impl Zyan {
         self.error = None;
         self.pending = Some(path.clone());
         self.loading = true;
-        self.player.send(Command::Open(path));
+        let edit = self.edit_for(&path);
+        self.player.send(Command::Open(path, Box::new(edit)));
         self.push_params();
         // thumbnails come from a small still decoded separately, so they never wait for playback
         let task = cx.background_spawn(async move { ffmpeg::frame_at(&input, 0.0, presets::THUMB_HEIGHT).ok() });
@@ -290,30 +341,26 @@ impl Zyan {
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Loaded { width, height, duration, fps, has_audio } => {
-                self.loading = false;
                 if let Some(path) = self.pending.take() {
                     self.note_recent_file(&path);
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     // every opened video joins the list and keeps its own trim and crop
                     self.add_to_queue(vec![path.clone()], cx);
-                    self.edit = self.queue.iter().find(|i| i.path == path).map_or_else(Edit::default, |i| i.edit);
+                    self.edit = self.edit_for(&path);
                     self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
                     self.history.clear();
                     self.cropping = false;
-                    self.frame_size = (width, height);
-                    // the player starts every video with no edit
+                    // the picture on screen stays as it is, with its own size, until the first frame of this video arrives
                     self.push_edit();
-                    self.seek.update(cx, |s, cx| {
-                        s.set_max(duration.max(0.001) as f32, window, cx);
-                        s.set_value(0.0, window, cx);
-                    });
+                    self.load_strip(window, cx);
                 }
             }
             Event::Frame { time, image, width, height } => {
+                // the loading overlay stays until the first picture of the video is there
+                self.loading = false;
                 self.time = time;
                 self.frame_size = (width, height);
-                self.seek.update(cx, |s, cx| s.set_value(time as f32, window, cx));
                 if let Some(old) = self.image.replace(image) {
                     let _ = window.drop_image(old);
                 }
@@ -386,7 +433,7 @@ impl Zyan {
         cx.notify();
     }
 
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let lang = this.read(cx).lang;
@@ -422,13 +469,37 @@ impl Zyan {
                     });
                 }))
             };
+            let version_row = {
+                let this = this.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_color(rgb(MUTED)).child(i18n::fill(Key::VersionLabel.text(lang), &[("version", crate::update::current_version())])))
+                    .child(
+                        div()
+                            .id("check-updates")
+                            .px_3()
+                            .py(px(5.))
+                            .rounded(px(R_SM))
+                            .text_xs()
+                            .bg(rgb(FIELD))
+                            .text_color(rgb(TEXT_SOFT))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(HOVER)))
+                            .active(|s| s.bg(rgb(PRESSED)))
+                            .child(Key::UpdateCheckNow.text(lang))
+                            .on_click(move |_, _, cx| this.update(cx, |_, cx| cx.emit(CheckUpdates))),
+                    )
+            };
             dialog.title(Key::SettingsTitle.text(lang)).child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(div().flex().items_center().justify_between().child(Key::LangLabel.text(lang)).child(switch))
-                    .child(compact_row),
+                    .child(compact_row)
+                    .child(version_row),
             )
         });
     }
@@ -440,12 +511,21 @@ impl Zyan {
                 if self.cropping {
                     self.crop_picture(image, w, h, cx).into_any_element()
                 } else {
-                    img(image.clone()).w(w).h(h).rounded(px(R_SM)).into_any_element()
+                    div()
+                        .id("preview")
+                        .child(img(image.clone()).w(w).h(h).rounded(px(R_SM)))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_original(true, cx)))
+                        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_original(false, cx)))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_original(false, cx)))
+                        .into_any_element()
                 }
             }
+            // the video is open but its first picture isn't in yet: nothing, not the drop card
+            (Some(_), None) => div().into_any_element(),
             _ => self.empty_state(cx).into_any_element(),
         };
-        let title = self.source.as_ref().map(|s| s.name.clone());
+        let full = self.clean;
+        let title = self.source.as_ref().map(|s| s.name.clone()).filter(|_| !full);
         div()
             .id("stage")
             .flex_1()
@@ -454,41 +534,30 @@ impl Zyan {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .when(self.source.is_some(), |d| d.pb(px(TRANSPORT_HEIGHT)))
+            .when(self.source.is_some(), |d| d.pt(px(TITLE_HEIGHT)).pb(px(if full { TITLE_HEIGHT } else { TRANSPORT_HEIGHT })))
             .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgba(0x7b8cff12)))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                // preset files add presets; anything else is taken as a video
-                let (presets, others): (Vec<_>, Vec<_>) = paths.paths().iter().cloned().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(zyan_engine::presetfile::EXTENSION)));
-                if !presets.is_empty() {
-                    this.import_preset_files(presets, cx);
-                }
-                if !others.is_empty() {
-                    this.open_videos(others, cx);
-                }
-            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths(), cx)))
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(36.))
-                    .px(px(90.))
+                    .h(px(TITLE_HEIGHT))
+                    .px(px(150.))
+                    .pt(px(TOPBAR_CENTER - 9.))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .justify_center()
                     .window_control_area(WindowControlArea::Drag)
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .when_some(title, |d, name| d.child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))),
             )
+            .when(!full, |d| d.child(div().absolute().top(px(TOPBAR_CENTER - 15.)).left(px(84.)).child(icon_button("home", icon("house"), self.t(Key::DashboardBack)).on_click(cx.listener(|_, _, _, cx| cx.emit(Home))))))
             .child(content)
-            // the panel is hidden until a video is open, so settings (language) get their own button
-            .when(self.source.is_none(), |d| {
-                d.child(div().absolute().top(px(8.)).right(px(12.)).child(icon_button("settings-empty", icon("settings"), self.t(Key::SettingsTitle)).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))))
-            })
-            .when(self.cropping, |d| d.child(self.crop_toolbar(cx)))
-            .when(self.source.is_some(), |d| d.child(self.transport(cx)))
+            .when(self.cropping && !full, |d| d.child(self.crop_toolbar(cx)))
+            .when(self.source.is_some() && !full, |d| d.child(self.view_tools(cx)).child(self.transport(cx)))
             .when(self.loading, |d| d.child(self.loading_overlay()))
             .when_some(self.error.clone(), |d, message| d.child(self.error_banner(message, cx)))
     }
@@ -629,46 +698,37 @@ impl Zyan {
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = [(Tab::Controls, Key::TabControls), (Tab::Presets, Key::TabPresets), (Tab::Export, Key::TabExport)];
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px(px(16.))
-            .pt(px(12.))
-            .pb(px(10.))
-            .children(tabs.map(|(tab, key)| {
-                div()
-                    .id(key.text(Lang::En))
-                    .flex_1()
-                    .py(px(7.))
-                    .rounded(px(7.))
-                    .text_sm()
-                    .text_center()
-                    .cursor_pointer().active(|s| s.opacity(0.8))
-                    .when(self.tab == tab, |d| d.bg(rgb(TAB_ON)).text_color(rgb(0xffffff)))
-                    .when(self.tab != tab, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(FIELD)).text_color(rgb(0xffffff))))
-                    .child(self.t(key))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = tab;
-                        cx.notify();
-                    }))
-            }))
-            .child(
-                div()
-                    .id("settings")
-                    .w(px(30.))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .cursor_pointer().active(|s| s.opacity(0.8))
-                    .text_color(rgb(MUTED))
-                    .hover(|s| s.bg(rgb(FIELD)).text_color(rgb(0xffffff)))
-                    .active(|s| s.bg(rgb(PRESSED)))
-                    .child(icon("settings"))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
-            )
+        // A segmented control: one inset track, the open tab raised on it as a pill.
+        div().px(px(16.)).pt(px(10.)).pb(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(px(R_MD))
+                .bg(rgb(FIELD))
+                .border_1()
+                .border_color(rgb(LINE))
+                .children(tabs.map(|(tab, key)| {
+                    let on = self.tab == tab;
+                    div()
+                        .id(key.text(Lang::En))
+                        .flex_1()
+                        .py(px(3.))
+                        .rounded(px(R_SM))
+                        .text_xs()
+                        .text_center()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(rgb(PRESSED)).text_color(rgb(TEXT)).font_weight(FontWeight::MEDIUM))
+                        .when(!on, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT))))
+                        .active(|s| s.opacity(0.8))
+                        .child(self.t(key))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.tab = tab;
+                            cx.notify();
+                        }))
+                })),
+        )
     }
 
     /// Asks for a destination, then starts the export with the current settings.
@@ -911,6 +971,7 @@ impl Zyan {
 
     fn finish_drags(&mut self) {
         self.crop_drag = None;
+        self.timeline_drag = None;
         if std::mem::take(&mut self.resizing) {
             settings::set("panelWidth", self.panel_width.into());
         }
@@ -942,7 +1003,7 @@ impl Zyan {
 impl Render for Zyan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_thumbs(window);
-        let has_panel = self.source.is_some();
+        let has_panel = self.source.is_some() && !self.clean;
         self.with_shortcuts(div(), cx)
             .size_full()
             .relative()
@@ -954,6 +1015,9 @@ impl Render for Zyan {
                 if this.crop_drag.is_some() {
                     this.drag_crop(e.position, window, cx);
                 }
+                if this.timeline_drag.is_some() {
+                    this.drag_timeline(e.position, cx);
+                }
                 if this.resizing {
                     // the panel sits against the right margin, so its width is what is left of the pointer
                     let width = window.viewport_size().width - e.position.x - px(PANEL_MARGIN + HANDLE_WIDTH / 2.0);
@@ -963,7 +1027,7 @@ impl Render for Zyan {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_drags()))
-            .when(self.has_sidebar(), |d| d.child(self.video_list(cx)))
+            .when(has_panel && self.has_sidebar(), |d| d.child(self.video_list(cx)))
             .child(self.stage(window, cx))
             .when(has_panel, |d| {
                 d.child(

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds release/zyan.app and an unsigned release/zyan-<version>-arm64.dmg (ad-hoc signed, so right-click > Open the first time).
+# Builds release/zyan.app, an unsigned release/zyan-<version>-arm64.dmg (ad-hoc signed, so right-click > Open the first time) and
+# the matching .zip, which is what the in-app updater downloads.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,4 +44,7 @@ ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 hdiutil create -quiet -volname zyan -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
-echo "Built $APP and $DMG"
+ZIP="$ROOT/release/zyan-$VERSION-arm64.zip"
+rm -f "$ZIP"
+ditto -c -k --keepParent "$APP" "$ZIP"
+echo "Built $APP, $DMG and $ZIP"

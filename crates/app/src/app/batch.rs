@@ -70,26 +70,21 @@ impl Zyan {
     }
 
     /// Adds videos to the queue (skipping ones already in it and anything that isn't a video).
+    /// The trim and crop a video opens with: its own if it is in the list, else a new video's (see `add_to_queue`).
+    pub(super) fn edit_for(&self, path: &Path) -> Edit {
+        self.queue.iter().find(|i| i.path == path).map_or_else(|| Edit { crop: Crop { format: self.edit.crop.format, ..Crop::default() }, trim: None }, |i| i.edit)
+    }
+
     pub(super) fn add_to_queue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in paths {
             if path.is_file() && is_video(&path) && !self.queue.iter().any(|i| i.path == path) {
                 // a new video starts with the current crop format (a batch is usually all reels), centred and unzoomed, untrimmed
-                let edit = Edit { crop: Crop { format: self.edit.crop.format, ..Crop::default() }, trim: None };
+                let edit = self.edit_for(&path);
                 self.queue.push(BatchItem { path, edit, status: ItemStatus::Waiting, thumb: Thumb::Pending });
             }
         }
         self.load_queue_thumbs(cx);
         cx.notify();
-    }
-
-    pub(super) fn pick_queue_videos(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await {
-                this.update(cx, |this, cx| this.add_to_queue(paths, cx)).ok();
-            }
-        })
-        .detach();
     }
 
     /// Asks for the output folder, then works through the queue.
@@ -252,12 +247,7 @@ impl Zyan {
                 div()
                     .flex()
                     .gap_2()
-                    .child(button("queue-add", self.t(Key::QueueAdd), false, !running).on_click(cx.listener(|this, _, _, cx| {
-                        if this.batch.is_none() {
-                            this.pick_queue_videos(cx);
-                        }
-                    })))
-                    .child(button("queue-export", self.t(Key::QueueExport), true, !running && pending).on_click(cx.listener(|this, _, _, cx| this.start_batch(cx))))
+                    .child(button("queue-export", self.t(Key::QueueExport), true, !running && pending).flex_1().text_center().on_click(cx.listener(|this, _, _, cx| this.start_batch(cx))))
                     .when(!self.queue.is_empty() && !running, |d| {
                         d.child(button("queue-clear", self.t(Key::RecentClear), false, true).on_click(cx.listener(|this, _, window, cx| {
                             for item in this.queue.drain(..) {

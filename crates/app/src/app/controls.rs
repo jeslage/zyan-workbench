@@ -44,7 +44,7 @@ fn decimals(step: f64) -> usize {
     (-step.log10()).ceil().max(0.0) as usize
 }
 
-pub(super) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip: impl Tip) -> Stateful<Div> {
+pub(crate) fn icon_button(id: impl Into<ElementId>, glyph: impl IntoElement, tip: impl Tip) -> Stateful<Div> {
     div()
         .id(id)
         .w(px(30.))
@@ -85,47 +85,11 @@ impl Zyan {
                 .child(self.t(key))
                 .on_click(cx.listener(move |this, _, window, cx| this.switch_style(s, window, cx)))
         }));
-        let tools = div()
-            .flex()
-            .gap(px(2.))
-            .child(icon_button("undo", icon("undo-2"), self.t(Key::ToolUndo)).when(!self.history.can_undo(), |d| d.opacity(0.35)).on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))))
-            .child(icon_button("redo", icon("redo-2"), self.t(Key::ToolRedo)).when(!self.history.can_redo(), |d| d.opacity(0.35)).on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))))
-            .child(icon_button("reset-all", icon("rotate-ccw"), self.t(Key::ToolResetAll)).on_click(cx.listener(|this, _, window, cx| {
-                let defaults = styles::defaults(this.params.style);
-                this.apply(defaults, window, cx);
-            })))
-            .child(icon_button("copy", icon("copy"), self.t(Key::ToolCopy)).on_click(cx.listener(|this, _, _, cx| {
-                match serde_json::to_string_pretty(&this.params) {
-                    Ok(json) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(json));
-                        this.flash(this.t(Key::ToolCopied), cx);
-                    }
-                    Err(_) => this.flash(this.t(Key::ToolCopyFailed), cx),
-                }
-            })))
-            .child(icon_button("paste", icon("clipboard-paste"), self.t(Key::ToolPaste)).on_click(cx.listener(|this, _, window, cx| this.paste_settings(window, cx))));
         div()
             .flex()
             .flex_col()
-            .child(div().flex().justify_between().items_center().pt(px(10.)).child(switch).child(tools))
+            .child(div().flex().items_center().pt(px(10.)).child(switch))
             .children(groups.into_iter().enumerate().map(|(i, g)| self.group(i, g, &controls, &defaults, cx)))
-    }
-
-    /// Merges the clipboard's JSON over the current settings, like the old copy/paste of the web UI.
-    fn paste_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pasted = cx.read_from_clipboard().and_then(|c| c.text()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        let merged = pasted.as_ref().and_then(|v| v.as_object()).and_then(|over| {
-            let mut base = serde_json::to_value(&self.params).ok()?;
-            base.as_object_mut()?.extend(over.clone());
-            serde_json::from_value::<Params>(base).ok()
-        });
-        match merged {
-            Some(params) => {
-                self.apply(params, window, cx);
-                self.flash(self.t(Key::ToolPasted), cx);
-            }
-            None => self.flash(self.t(Key::ToolInvalidJson), cx),
-        }
     }
 
     fn group(&self, index: usize, group: Group, controls: &[Control], defaults: &Params, cx: &mut Context<Self>) -> impl IntoElement {

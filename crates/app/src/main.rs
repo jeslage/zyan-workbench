@@ -4,8 +4,10 @@ mod i18n;
 mod icons;
 mod player;
 mod settings;
+mod shell;
 mod theme;
 mod tooltip;
+mod update;
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
@@ -24,7 +26,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("zyan".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(14.), px(18.))),
+                traffic_light_position: Some(point(px(14.), px(20.))),
             }),
             window_min_size: Some(size(px(960.), px(600.))),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx))),
@@ -32,16 +34,7 @@ fn main() {
         };
         // `zyan clip.mp4` opens the clip right away
         let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-        open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut zyan = app::Zyan::new(window, cx);
-                if let Some(path) = initial {
-                    zyan.load(path, cx);
-                }
-                zyan
-            })
-        })
-        .detach_and_log_err(cx);
+        open_window(options, cx, |window, cx| cx.new(|cx| shell::Shell::new(window, cx, initial))).detach_and_log_err(cx);
         cx.activate(true);
     });
 }

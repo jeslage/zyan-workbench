@@ -18,7 +18,8 @@ use crate::audio::Audio;
 pub const PREVIEW_HEIGHT: u32 = 720;
 
 pub enum Command {
-    Open(PathBuf),
+    /// A video, with the trim and crop it is to start with (so its first frame is already cut right).
+    Open(PathBuf, Box<Edit>),
     Play,
     Pause,
     Seek(f64),
@@ -59,7 +60,22 @@ impl Player {
     }
 }
 
+/// A second decoder, already at the start of the range with its first two frames in hand, so looping can swap to it
+/// instead of waiting for a seek (up to a quarter of a second on a heavy clip).
+struct Spare {
+    decoder: Decoder,
+    head: Vec<VideoFrame>,
+}
+
 struct Worker {
+    path: Option<PathBuf>,
+    spare: Option<Spare>,
+    /// A thread is getting a spare ready.
+    preparing: bool,
+    /// Bumped when the range start or crop changes, so a spare made for the old one is ignored.
+    spare_gen: u64,
+    spare_tx: mpsc::Sender<(u64, Option<Spare>)>,
+    spare_rx: mpsc::Receiver<(u64, Option<Spare>)>,
     events: async_channel::Sender<Event>,
     renderer: Option<Renderer>,
     decoder: Option<Decoder>,
@@ -84,7 +100,8 @@ struct Worker {
 impl Worker {
     fn new(events: async_channel::Sender<Event>) -> Worker {
         let renderer = Renderer::new();
-        let mut worker = Worker { events, renderer: None, decoder: None, params: Params::default(), looping: true, original: false, edit: Edit::default(), adjusting: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: true, audio_done: false };
+        let (spare_tx, spare_rx) = mpsc::channel();
+        let mut worker = Worker { path: None, spare: None, preparing: false, spare_gen: 0, spare_tx, spare_rx, events, renderer: None, decoder: None, params: Params::default(), looping: true, original: false, edit: Edit::default(), adjusting: false, playing: false, current: None, next: None, anchor: None, audio: None, muted: true, audio_done: false };
         match renderer {
             Ok(r) => worker.renderer = Some(r),
             Err(e) => worker.send(Event::Error(e)),
@@ -160,7 +177,7 @@ impl Worker {
 
     fn handle(&mut self, command: Command) {
         let result = match command {
-            Command::Open(path) => self.open(path),
+            Command::Open(path, edit) => self.open(path, *edit),
             Command::Play => self.play(),
             Command::Pause => {
                 self.set_playing(false);
@@ -181,7 +198,11 @@ impl Worker {
             }
             Command::Edit(edit) => {
                 let crop_changed = edit.crop != self.edit.crop;
+                let start_before = self.range().0;
                 self.edit = *edit;
+                if self.range().0 != start_before {
+                    self.invalidate_spare();
+                }
                 // while adjusting, the screen shows the whole frame whatever the crop, and a trim needs no redraw
                 if crop_changed && !self.adjusting {
                     self.apply_edit()
@@ -219,13 +240,16 @@ impl Worker {
         }
     }
 
-    fn open(&mut self, path: PathBuf) -> Result<(), String> {
+    fn open(&mut self, path: PathBuf, edit: Edit) -> Result<(), String> {
         self.set_playing(false);
+        self.invalidate_spare();
+        self.path = Some(path.clone());
         self.current = None;
         self.next = None;
-        self.edit = Edit::default();
+        self.edit = edit;
         self.adjusting = false;
-        let decoder = Decoder::open(&path.to_string_lossy(), PREVIEW_HEIGHT)?;
+        let mut decoder = Decoder::open(&path.to_string_lossy(), PREVIEW_HEIGHT)?;
+        decoder.set_crop(self.edit.crop)?;
         self.audio = Audio::open(&path.to_string_lossy());
         if let Some(audio) = &self.audio {
             audio.set_muted(self.muted);
@@ -261,7 +285,72 @@ impl Worker {
         }
         self.restart_clock();
         self.set_playing(true);
+        self.prepare_spare(None);
         Ok(())
+    }
+
+    fn invalidate_spare(&mut self) {
+        self.spare = None;
+        self.preparing = false;
+        self.spare_gen += 1;
+    }
+
+    fn poll_spare(&mut self) {
+        while let Ok((generation, spare)) = self.spare_rx.try_recv() {
+            if generation == self.spare_gen {
+                self.preparing = false;
+                self.spare = spare;
+            }
+        }
+    }
+
+    /// Gets a decoder ready at the start of the range on another thread (`reuse` is one to recycle, else a new one is opened).
+    fn prepare_spare(&mut self, reuse: Option<Decoder>) {
+        self.poll_spare();
+        if !self.looping || self.preparing || self.spare.is_some() {
+            return;
+        }
+        let Some(path) = self.path.clone() else { return };
+        let crop = if self.adjusting { Crop::default() } else { self.edit.crop };
+        let start = self.range().0;
+        let (generation, tx) = (self.spare_gen, self.spare_tx.clone());
+        self.preparing = true;
+        std::thread::spawn(move || {
+            let made = (|| -> Result<Spare, String> {
+                let mut decoder = match reuse {
+                    Some(d) => d,
+                    None => {
+                        let mut d = Decoder::open(&path.to_string_lossy(), PREVIEW_HEIGHT)?;
+                        d.set_crop(crop)?;
+                        d
+                    }
+                };
+                let first = decoder.seek(start)?.ok_or("no frame")?;
+                let second = decoder.next_frame()?.ok_or("no second frame")?;
+                Ok(Spare { decoder, head: vec![first, second] })
+            })();
+            let _ = tx.send((generation, made.ok()));
+        });
+    }
+
+    /// Jumps to the start of the range by swapping in the spare decoder; false when none is ready.
+    fn wrap_with_spare(&mut self) -> bool {
+        self.poll_spare();
+        let Some(spare) = self.spare.take() else { return false };
+        let end = self.range().1;
+        let mut head = spare.head.into_iter();
+        let (Some(first), Some(second)) = (head.next(), head.next()) else { return false };
+        let half = 0.5 / spare.decoder.fps;
+        if second.time >= end - half {
+            return false;
+        }
+        let old = self.decoder.replace(spare.decoder);
+        self.current = Some(first);
+        self.next = Some(second);
+        self.restart_clock();
+        let _ = self.show_current(true);
+        self.prepare_spare(old);
+        true
     }
 
     /// The stretch that plays: the trim, else the whole video.
@@ -280,6 +369,7 @@ impl Worker {
     /// Applies the crop (the whole frame while it is being adjusted) and redraws the frame on screen.
     fn apply_edit(&mut self) -> Result<(), String> {
         let crop = if self.adjusting { Crop::default() } else { self.edit.crop };
+        self.invalidate_spare();
         let Some(decoder) = &mut self.decoder else { return Ok(()) };
         decoder.set_crop(crop)?;
         let at = self.current.as_ref().map_or(0.0, |f| f.time);
@@ -321,12 +411,16 @@ impl Worker {
         if let Err(e) = self.show_current(false) {
             self.send(Event::Error(e));
         }
+        if self.next.is_some() && self.looping && self.spare.is_none() && !self.preparing {
+            self.prepare_spare(None);
+        }
         if self.next.is_none() {
             // end of the file
             if self.looping {
-                let _ = self.seek(self.range().0);
-                self.restart_clock();
-                self.next = self.next_in_range().ok().flatten();
+                // seek() restarts the clock (and the sound) and fetches the next frame while playing
+                if !self.wrap_with_spare() {
+                    let _ = self.seek(self.range().0);
+                }
             } else {
                 self.set_playing(false);
             }
