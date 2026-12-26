@@ -50,8 +50,25 @@ pub fn probe(input: &str, height: Option<u32>) -> Result<Probe, String> {
     Ok(Probe { width: dims[1].parse().map_err(|_| "bad width")?, height: dims[2].parse().map_err(|_| "bad height")?, fps, duration })
 }
 
+/// The size and frame rate of the frames that go through the pipes.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+}
+
+/// The stretch of the input to use.
+#[derive(Clone, Copy)]
+pub struct Cut {
+    pub start: f64,
+    /// `None` runs to the end.
+    pub duration: Option<f64>,
+}
+
 /// Input options that cut the file to `duration` seconds starting at `start`.
-fn range_args(start: f64, duration: Option<f64>) -> Vec<String> {
+fn range_args(cut: Cut) -> Vec<String> {
+    let Cut { start, duration } = cut;
     let mut args = Vec::new();
     if start > 0.0 {
         args.extend(["-ss".to_string(), format!("{start:.3}")]);
@@ -64,11 +81,12 @@ fn range_args(start: f64, duration: Option<f64>) -> Vec<String> {
 
 /// Decodes `input` (from `start`, for `duration` seconds when given) to raw RGBA frames on stdout: cropped to `crop` (in the
 /// upright picture), then scaled to `width` x `height` at `fps`.
-pub fn spawn_decoder(input: &str, crop: Option<Rect>, width: u32, height: u32, fps: f64, start: f64, duration: Option<f64>) -> Result<Child, String> {
+pub fn spawn_decoder(input: &str, crop: Option<Rect>, target: Target, cut: Cut) -> Result<Child, String> {
+    let Target { width, height, fps } = target;
     let crop = crop.map_or(String::new(), |r| format!("crop={}:{}:{}:{},", r.w, r.h, r.x, r.y));
     Command::new(path()?)
         .args(["-v", "error"])
-        .args(range_args(start, duration))
+        .args(range_args(cut))
         .args(["-i", input, "-vf", &format!("{crop}scale={width}:{height},fps={fps}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -78,13 +96,14 @@ pub fn spawn_decoder(input: &str, crop: Option<Rect>, width: u32, height: u32, f
 }
 
 /// Encodes raw RGBA frames (top row first) from stdin, plus the same stretch of the source's audio, to `output`.
-pub fn spawn_encoder(input: &str, output: &str, width: u32, height: u32, fps: f64, start: f64, duration: Option<f64>) -> Result<Child, String> {
+pub fn spawn_encoder(input: &str, output: &str, target: Target, cut: Cut, crf: u32) -> Result<Child, String> {
+    let Target { width, height, fps } = target;
     Command::new(path()?)
         .args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}"), "-framerate", &fps.to_string(), "-i", "-"])
-        .args(range_args(start, duration))
+        .args(range_args(cut))
         .args(["-i", input])
         .args(["-map", "0:v:0", "-map", "1:a:0?", "-shortest"])
-        .args(["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"])
+        .args(["-c:v", "libx264", "-preset", "medium", "-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
         .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", output])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -114,4 +133,14 @@ pub fn frame_at(input: &str, time: f64, height: u32) -> Result<Frame, String> {
         return Err("No frame could be decoded".into());
     }
     Ok(Frame { width: info.width, height: info.height, rgba: out.stdout })
+}
+
+/// Encodes one raw RGBA frame (top row first) from stdin to an image file; the format follows the extension (`.png`, `.jpg`).
+pub fn spawn_still_encoder(output: &str, width: u32, height: u32) -> Result<Child, String> {
+    let mut cmd = Command::new(path()?);
+    cmd.args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}"), "-i", "-", "-frames:v", "1"]);
+    if output.to_lowercase().ends_with(".jpg") || output.to_lowercase().ends_with(".jpeg") {
+        cmd.args(["-q:v", "2", "-pix_fmt", "yuvj420p"]);
+    }
+    cmd.arg(output).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())
 }

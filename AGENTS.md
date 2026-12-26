@@ -34,8 +34,10 @@ crates/engine/   no UI code; everything the tools share
   src/edit.rs        trim range and crop (format, centre, zoom): the one model preview and export read
   src/audio.rs       audio decoder (stereo f32 at a given rate)
   src/ffmpeg.rs      the ffmpeg binary: path, probe, decoder/encoder command lines, still frames
-  src/export.rs      the export job: ffmpeg pipes, render loop, progress, cancel
+  src/export.rs      the export job: ffmpeg pipes, render loop, progress, cancel, quality (x264 crf)
+  src/still.rs       one frame as a PNG/JPEG: runs 1.5 s of lead-in through the look so trails and smoothing match the preview
   src/styles.rs      per-style controls, defaults and built-in presets
+  src/presetfile.rs  look presets as `.zyan` files: write, and read (also bare settings JSON and presets.json lists), values clamped to the sliders' ranges
   src/storage.rs     persisted JSON stores
   examples/export.rs headless export CLI
 crates/app/      the GPUI app (binary `zyan`)
@@ -45,6 +47,7 @@ crates/app/      the GPUI app (binary `zyan`)
   src/app/presets.rs    the Presets tab (saved presets, thumbnails)
   src/app/transport.rs  transport bar, shortcuts
   src/app/crop.rs       trim points, the crop mode (window over the whole frame) and its toolbar
+  src/app/still.rs      saving the frame under the playhead as an image, the export quality choice
   src/player.rs      playback worker thread (decoder + renderer, own clock)
   src/audio.rs       audio output (cpal) and the playback clock
   src/i18n.rs, strings.in, lookups.in   all user-facing text
@@ -92,7 +95,7 @@ The clock: with sound, the audio device's position is the clock and the picture 
 
 ### Storage
 
-`engine/src/storage.rs`: JSON files in `~/Library/Application Support/zyan/data/` (same folder as the Electron and Tauri versions), through `read(Store)` / `write(Store, text)` (5 MB cap, written via a temp file and rename). `ZYAN_USER_DATA` points it elsewhere, which is what you want for testing. To add a store, add it to `Store` and `file_name`. `recent-colors.json` is reserved but nothing uses it yet.
+`engine/src/storage.rs`: JSON files in `~/Library/Application Support/zyan/data/` (same folder as the Electron and Tauri versions), through `read(Store)` / `write(Store, text)` (5 MB cap, written via a temp file and rename). `ZYAN_USER_DATA` points it elsewhere, which is what you want for testing. To add a store, add it to `Store` and `file_name`. `recent-colors.json` holds the colour picker's recent colours.
 
 ### Internationalisation
 
@@ -124,6 +127,8 @@ There are no automated tests, so verify by running things:
 - **Renderer, style or shader changes:** there is no golden image check any more. Render a short clip through the headless export example before and after, and compare frames. When a change is meant to alter the look, say so.
 - **Export changes:** export a short generated clip (`ffmpeg -f lavfi -i testsrc2=s=1280x720:r=30:d=4` plus a sine audio input) and a **long** one (a minute at 1080p: anything that moves a lot of data should be tried for length), check the results play and have audio, test a clip without audio, a non-video input and a relative output path, and test cancel (no leftover `.part` file, `pgrep ffmpeg` finds nothing). Test the **packaged** build too (mount the `.dmg`).
 - **Trim and crop changes:** the maths has unit tests (`cargo test -p zyan-engine`). Export a clip with the headless example and an `edit.json` (`{"crop":{"format":"reel"},"trim":[5,9]}`), check duration, size and audio, and compare a frame with the same moment of an untrimmed export (`ffmpeg ... -lavfi psnr`).
+- **Stills:** `cargo run --release -p zyan-engine --example still -- in.mp4 out.png <seconds> [short side] [params.json] [edit.json]`; compare with a frame of an export at the same time (`ffmpeg ... -lavfi psnr`, about 38 dB).
+- **Preset files:** `cargo test -p zyan-engine` covers writing and reading them. Importing renames a preset whose name is taken ("Name 2") and skips files that aren't presets; a `.zyan` file dropped on the window imports, anything else is taken as a video.
 - **Playback changes:** play a clip with audio and one without, seek while playing, let it loop, try a portrait phone video and a clip whose audio is shorter than its picture.
 - **Persistence:** save something, quit, relaunch, and check it is still there. Set `ZYAN_USER_DATA` to a scratch folder to avoid touching real data.
 
@@ -143,7 +148,7 @@ There are no automated tests, so verify by running things:
 - No audio-latency compensation in the preview (about 10 to 20 ms).
 - The audio output only supports devices whose default format is f32 (the Mac's built-in output is); others play without sound.
 - Exports use the ffmpeg binary, previews the linked libraries; HEVC with alpha doesn't decode in the linked build (use ProRes 4444 or PNG sequences for templates).
-- The colour picker has no recent-colours list or eyedropper (the old React one had both).
+- The colour picker has no eyedropper (the old React one had one).
 - Seeking in long-GOP, high-bitrate clips takes up to about half a second.
 
 ## Growing into a toolshop

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 mod controls;
 mod crop;
+mod still;
 mod presets;
 mod transport;
 
@@ -18,7 +19,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::edit::Edit;
-use zyan_engine::export::{ExportOptions, ExportState, Exports, Status};
+use zyan_engine::export::{ExportOptions, ExportState, Exports, Quality, Status};
 use zyan_engine::ffmpeg::{self, Frame};
 use zyan_engine::render::{Params, Renderer, Style};
 use zyan_engine::styles::{self, Group};
@@ -123,6 +124,7 @@ pub struct Zyan {
     exports: Exports,
     export: ExportState,
     export_started: Option<std::time::Instant>,
+    export_quality: Quality,
     export_height: u32,
     /// 0 keeps the source's frame rate.
     export_fps: u32,
@@ -202,7 +204,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -416,7 +418,12 @@ impl Zyan {
             .when(self.source.is_some(), |d| d.pb(px(TRANSPORT_HEIGHT)))
             .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgba(0x7b8cff12)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                if let Some(path) = paths.paths().first() {
+                // preset files add presets; anything else is taken as a video
+                let (presets, others): (Vec<_>, Vec<_>) = paths.paths().iter().cloned().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(zyan_engine::presetfile::EXTENSION)));
+                if !presets.is_empty() {
+                    this.import_preset_files(presets, cx);
+                }
+                if let Some(path) = others.first() {
                     this.load(path.clone(), cx);
                 }
             }))
@@ -590,6 +597,7 @@ impl Zyan {
                     edit: this.edit,
                     short_side: Some(this.export_height),
                     fps: (this.export_fps > 0).then_some(this.export_fps as f64),
+                    quality: this.export_quality,
                 };
                 match this.exports.start(opts) {
                     Ok(state) => {
@@ -660,6 +668,8 @@ impl Zyan {
             .child(self.choice("height", &heights, self.export_height, cx, |this, v| this.export_height = v))
             .child(heading(self.t(Key::ExportFps)))
             .child(self.choice("fps", &fps, self.export_fps, cx, |this, v| this.export_fps = v))
+            .child(heading(self.t(Key::ExportQuality)))
+            .child(self.choice("quality", &self.quality_items(), self.quality_index(), cx, |this, v| this.export_quality = Quality::ALL[v as usize % 3]))
             .when_some(self.export_summary(), |d, summary| d.child(div().mt_3().text_xs().text_color(rgb(MUTED)).child(summary)))
             .when(self.upscales(), |d| d.child(div().mt_1().text_xs().text_color(rgb(0xe0b25c)).child(self.t(Key::ExportUpscale))))
             .child(
@@ -676,6 +686,25 @@ impl Zyan {
                     .when(ready, |d| d.cursor_pointer().active(|s| s.opacity(0.8)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx))))
                     .child(self.t(Key::ExportButton)),
             )
+            .when(self.source.is_some(), |d| {
+                d.child(
+                    div()
+                        .id("save-still")
+                        .mt_2()
+                        .py(px(8.))
+                        .rounded(px(R_MD + 2.))
+                        .flex()
+                        .justify_center()
+                        .text_sm()
+                        .bg(rgb(FIELD))
+                        .text_color(rgb(TEXT_SOFT))
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.8))
+                        .hover(|s| s.bg(rgb(HOVER)))
+                        .child(self.t(Key::ExportStill))
+                        .on_click(cx.listener(|this, _, _, cx| this.save_still(cx))),
+                )
+            })
             .when(self.source.is_none(), |d| d.child(div().mt_3().text_xs().text_color(rgb(FAINT)).child(self.t(Key::ExportNeedFile))))
             .when(self.export.status != Status::Idle, |d| d.child(self.export_status(cx)))
     }
@@ -805,9 +834,6 @@ impl Zyan {
             .overflow_hidden()
             .child(self.tabs(cx))
             .child(div().id("panel-body").flex_1().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(28.)).child(body))
-            .when_some(self.toast.clone(), |d, message| {
-                d.child(div().absolute().bottom(px(14.)).w_full().flex().justify_center().child(div().px_3().py(px(6.)).rounded_full().bg(rgb(0xffffff)).text_color(rgb(0x0a0a0a)).text_xs().child(message)))
-            })
     }
 }
 
@@ -817,6 +843,7 @@ impl Render for Zyan {
         let has_panel = self.source.is_some();
         self.with_shortcuts(div(), cx)
             .size_full()
+            .relative()
             .flex()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
@@ -845,6 +872,11 @@ impl Render for Zyan {
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.resizing = true)),
                 )
                 .child(self.panel(cx))
+            })
+            // messages (saved, copied, imported...) show whether or not the panel is there
+            .when_some(self.toast.clone(), |d, message| {
+                let bottom = if has_panel { TRANSPORT_HEIGHT + 16.0 } else { 28.0 };
+                d.child(div().absolute().bottom(px(bottom)).left_0().right_0().flex().justify_center().child(div().px_3().py(px(6.)).rounded_full().bg(rgb(0xffffff)).text_color(rgb(0x0a0a0a)).text_xs().child(message)))
             })
     }
 }

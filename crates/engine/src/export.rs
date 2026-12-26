@@ -35,6 +35,40 @@ impl ExportState {
     }
 }
 
+/// How hard the encoder works at keeping detail, which trades file size for quality.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Quality {
+    /// Visually lossless, big files.
+    #[default]
+    High,
+    Balanced,
+    /// Small files for chat and quick sharing.
+    Small,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 3] = [Quality::High, Quality::Balanced, Quality::Small];
+
+    /// x264's constant rate factor: lower is better.
+    pub fn crf(self) -> u32 {
+        match self {
+            Quality::High => 18,
+            Quality::Balanced => 23,
+            Quality::Small => 28,
+        }
+    }
+}
+
+/// What `work` needs from the request once it is validated.
+struct Settings {
+    params: Params,
+    edit: Edit,
+    short_side: u32,
+    fps: f64,
+    quality: Quality,
+}
+
 pub struct ExportOptions {
     pub input_path: String,
     pub output_path: String,
@@ -45,6 +79,7 @@ pub struct ExportOptions {
     pub short_side: Option<u32>,
     /// `None` keeps the source's frame rate.
     pub fps: Option<f64>,
+    pub quality: Quality,
 }
 
 struct Job {
@@ -159,7 +194,7 @@ impl Exports {
         if ffmpeg::path().is_err() {
             return Err("ffmpeg binary not found".into());
         }
-        let ExportOptions { input_path, output_path, params, edit, short_side, fps } = opts;
+        let ExportOptions { input_path, output_path, params, edit, short_side, fps, quality } = opts;
         if !Path::new(&input_path).is_absolute() || !Path::new(&input_path).is_file() {
             return Err("input file not found".into());
         }
@@ -189,7 +224,7 @@ impl Exports {
         (self.0.on_change)(&state);
         let exports = self.clone();
         std::thread::spawn(move || {
-            let result = exports.work(&id, &input_path, &params, &edit, short_side, fps);
+            let result = exports.work(&id, &input_path, &Settings { params, edit, short_side, fps, quality });
             exports.finish(&id, result.err());
         });
         Ok(state)
@@ -210,7 +245,9 @@ fn append_log(log: &Mutex<String>, chunk: &[u8]) {
 
 /// Decode with ffmpeg, render on the GPU (src/render.rs), encode with ffmpeg.
 impl Exports {
-fn work(&self, id: &str, input: &str, params: &Params, edit: &Edit, short_side: u32, fps_req: f64) -> Result<(), String> {
+fn work(&self, id: &str, input: &str, settings: &Settings) -> Result<(), String> {
+    let Settings { params, edit, short_side, fps: fps_req, quality } = settings;
+    let (short_side, fps_req) = (*short_side, *fps_req);
     // the video's own upright size; the crop window and the output size follow from it
     let info = ffmpeg::probe(input, None)?;
     let fps = if fps_req > 0.0 { fps_req } else { (info.fps * 1000.0).round() / 1000.0 };
@@ -219,6 +256,8 @@ fn work(&self, id: &str, input: &str, params: &Params, edit: &Edit, short_side: 
     let (out_width, out_height) = edit.crop.output_size(info.width, info.height, short_side);
     let crop = (!edit.crop.is_identity()).then(|| edit.crop.rect(info.width, info.height));
     let total_frames = ((duration * fps).round() as u64).max(1);
+    let target = ffmpeg::Target { width: out_width, height: out_height, fps };
+    let cut = ffmpeg::Cut { start, duration: edit.trim.map(|_| duration) };
     let mut renderer = Renderer::new()?;
 
     let (part, log) = {
@@ -229,8 +268,8 @@ fn work(&self, id: &str, input: &str, params: &Params, edit: &Edit, short_side: 
         }
     };
 
-    let mut decoder = ffmpeg::spawn_decoder(input, crop, out_width, out_height, fps, start, edit.trim.map(|_| duration))?;
-    let mut encoder = match ffmpeg::spawn_encoder(input, &part, out_width, out_height, fps, start, edit.trim.map(|_| duration)) {
+    let mut decoder = ffmpeg::spawn_decoder(input, crop, target, cut)?;
+    let mut encoder = match ffmpeg::spawn_encoder(input, &part, target, cut, quality.crf()) {
         Ok(e) => e,
         Err(e) => {
             let _ = decoder.kill();

@@ -240,6 +240,7 @@ impl Zyan {
             .child(on(icon_button("set-in", icon("arrow-left-to-line"), self.t(Key::TrSetIn)), trimmed).on_click(cx.listener(|this, _, _, cx| this.set_in(cx))))
             .child(on(icon_button("set-out", icon("arrow-right-to-line"), self.t(Key::TrSetOut)), trimmed).on_click(cx.listener(|this, _, _, cx| this.set_out(cx))))
             .when(trimmed, |d| d.child(icon_button("clear-trim", icon("x"), self.t(Key::TrClearTrim)).on_click(cx.listener(|this, _, _, cx| this.clear_trim(cx)))))
+            .child(icon_button("still", icon("camera"), self.t(Key::TrStill)).on_click(cx.listener(|this, _, _, cx| this.save_still(cx))))
             .child(on(icon_button("crop", icon("crop"), self.t(Key::TrCrop)), self.cropping || self.is_cropped()).on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx))))
     }
 }

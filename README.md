@@ -22,7 +22,9 @@ Drop in a video and restyle it so it looks like it belongs to the band.
   - **Trails** (Spuren): a low-frame-rate look that leaves traces behind. New frames are folded into a trail buffer a few times a second, with controls for trail length, light or dark build-up, drift, zoom, smear and hue shift. The default setting reads as a cyanotype print.
 - **Controls** for blur, threshold, edge softness, hardness, goo, contrast, midpoint, gamma, saturation, hue shift, colour keep, grain, motion and more. Each has a reset button and an (i) tooltip that explains it.
 - **Duotone:** map either style to two or three colours with a colour picker.
-- **Presets:** eleven built-in looks with live thumbnails (rendered from your video's first frame), plus your own: save, overwrite, rename, delete. Settings can also be copied to the clipboard as JSON and pasted back, to share a look.
+- **Presets:** eleven built-in looks with live thumbnails (rendered from your video's first frame), plus your own: save, rename, delete. Saving under an existing name replaces that preset. Share a look as a file: the share button on one of your presets saves a `.zyan` file, and the folder button (or dropping the file on the window) imports one. Settings can also be copied to the clipboard as JSON and pasted back.
+- **Export quality:** High, Balanced or Small file.
+- **Save a frame:** the camera button in the transport bar (or "Bild speichern…" in the Export tab) saves the frame under the playhead, with the look, crop and the export's size, as a PNG or JPEG.
 - **Export to MP4:** choose 720p, 1080p or 1440p and the frame rate (or keep the source's). The app asks where to save the file, then renders it with the same renderer as the preview, so the file matches what you saw. Progress and cancel are shown in the Export tab. H.264 video, with the original audio kept.
 - **English and German.** Switch in the settings (cog button).
 
@@ -33,7 +35,8 @@ Everything is stored locally in `~/Library/Application Support/zyan/data/` as pl
 | File | Contents |
 | --- | --- |
 | `presets.json` | your saved presets |
-| `settings.json` | language |
+| `settings.json` | language, compact controls, panel width, collapsed groups |
+| `recent-colors.json` | recently picked colours |
 
 Nothing is uploaded anywhere. Videos are read from where they are and never copied.
 

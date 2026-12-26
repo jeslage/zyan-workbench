@@ -8,13 +8,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use zyan_engine::render::Params;
+use std::path::PathBuf;
+
+use zyan_engine::presetfile;
 use zyan_engine::storage::{self, Store};
 use zyan_engine::styles;
 
 use super::controls::icon_button;
 use super::{Tab, Zyan};
 use crate::i18n::{self, Key};
-use crate::icons::icon_sm;
+use crate::icons::{icon, icon_sm};
 use crate::theme::*;
 use crate::tooltip::text_tip;
 
@@ -78,14 +81,63 @@ impl Zyan {
         self.flash(self.t(if existed { Key::PresetsUpdated } else { Key::PresetsSaved }), cx);
     }
 
-    fn overwrite_preset(&mut self, name: &str, cx: &mut Context<Self>) {
-        let params = self.params.clone();
-        if let Some(p) = self.saved.iter_mut().find(|p| p.name == name) {
-            p.params = params;
+    /// Asks where to put a preset file, then writes it.
+    fn export_preset_file(&mut self, name: String, params: Params, cx: &mut Context<Self>) {
+        let dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")).filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_default();
+        let file_name: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\\') { '-' } else { c }).collect();
+        let picked = cx.prompt_for_new_path(&dir, Some(&format!("{file_name}.{}", presetfile::EXTENSION)));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut out))) = picked.await else { return };
+            out.set_extension(presetfile::EXTENSION);
+            let written = presetfile::to_text(&name, &params).and_then(|text| std::fs::write(&out, text).map_err(|e| e.to_string()));
+            this.update(cx, |this, cx| {
+                let message = match written {
+                    Ok(()) => i18n::fill(this.t(Key::ExportSaved), &[("file", out.file_name().and_then(|n| n.to_str()).unwrap_or(""))]),
+                    Err(e) => i18n::fill(this.t(Key::ExportToast), &[("error", &e)]),
+                };
+                this.flash(&message, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds the presets found in the given files (from the file picker or a drop), renaming any that collide with an existing name.
+    pub(super) fn import_preset_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut added = 0;
+        for path in paths {
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            // a preset file is tiny; anything big is not one
+            let text = std::fs::metadata(&path).ok().filter(|m| m.len() < 2_000_000).and_then(|_| std::fs::read_to_string(&path).ok());
+            let Some(Ok(presets)) = text.map(|t| presetfile::parse(&t, &stem)) else { continue };
+            for (name, params) in presets {
+                let mut unique = name.clone();
+                let mut n = 2;
+                while self.name_taken(&unique, None) {
+                    unique = format!("{name} {n}");
+                    n += 1;
+                }
+                self.saved.push(Saved { name: unique, params });
+                added += 1;
+            }
         }
-        self.persist_saved(cx);
-        self.flash(self.t(Key::PresetsUpdated), cx);
+        if added > 0 {
+            self.persist_saved(cx);
+            self.flash(&i18n::fill(self.t(Key::PresetsImported), &[("n", &added.to_string())]), cx);
+        } else {
+            self.flash(self.t(Key::PresetsImportFailed), cx);
+        }
         cx.notify();
+    }
+
+    pub(super) fn pick_preset_files(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                this.update(cx, |this, cx| this.import_preset_files(paths, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     fn start_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -168,7 +220,7 @@ impl Zyan {
         }
     }
 
-    /// One preset as a thumbnail with its name underneath. Saved presets show rename, overwrite and delete over the thumbnail while hovered.
+    /// One preset as a thumbnail with its name underneath. Saved presets show share, rename and delete over the thumbnail while hovered.
     fn preset_card(&self, id: String, key: usize, label: String, params: &Params, saved_name: Option<&str>, cx: &mut Context<Self>) -> Div {
         let tag = match params.style {
             zyan_engine::render::Style::Blob => Key::StyleBlob,
@@ -196,19 +248,25 @@ impl Zyan {
             .on_click(cx.listener(move |this, _, window, cx| this.apply(load.clone(), window, cx)));
         let thumb = match saved_name {
             Some(name) => {
-                let (overwrite_name, rename_name, delete_name) = (name.to_string(), name.to_string(), name.to_string());
+                let (rename_name, delete_name) = (name.to_string(), name.to_string());
                 thumb.child(
                     div()
+                        .id(("tools", key))
                         .absolute()
                         .top(px(4.))
                         .right(px(4.))
                         .flex()
                         .rounded(px(R_SM))
-                        .bg(rgba(0x000000b0))
+                        .bg(rgba(0x000000d0))
+                        // blocks the thumbnail's click, but that also takes the pointer off the card, so the strip keeps itself visible
                         .occlude()
                         .opacity(0.)
                         .group_hover(group.clone(), |s| s.opacity(1.))
-                        .child(icon_button(("overwrite", key), icon_sm("arrow-down-to-line"), self.t(Key::PresetsOverwrite)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, _, cx| this.overwrite_preset(&overwrite_name, cx))))
+                        .hover(|s| s.opacity(1.))
+                        .child(icon_button(("share", key), icon_sm("share"), self.t(Key::PresetsShare)).w(px(24.)).h(px(24.)).on_click(cx.listener({
+                            let (name, params) = (name.to_string(), params.clone());
+                            move |this, _, _, cx| this.export_preset_file(name.clone(), params.clone(), cx)
+                        })))
                         .child(icon_button(("rename", key), icon_sm("pencil"), self.t(Key::PresetsRename)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_name, window, cx))))
                         .child(icon_button(("delete", key), icon_sm("trash"), self.t(Key::PresetsDelete)).w(px(24.)).h(px(24.)).on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(delete_name.clone(), window, cx)))),
                 )
@@ -261,7 +319,8 @@ impl Zyan {
                             .text_color(rgb(if can_save { 0x0a0a0a } else { FAINT }))
                             .when(can_save, |d| d.cursor_pointer().active(|s| s.opacity(0.8)).on_click(cx.listener(|this, _, window, cx| this.save_preset(window, cx))))
                             .child(self.t(if overwrite { Key::PresetsUpdate } else { Key::PresetsSave })),
-                    ),
+                    )
+                    .child(icon_button("import-preset", icon("folder-open"), self.t(Key::PresetsImport)).on_click(cx.listener(|this, _, _, cx| this.pick_preset_files(cx)))),
             )
             .child(heading(Key::PresetsMine))
             .when(self.saved.is_empty(), |d| d.child(div().text_xs().text_color(rgb(FAINT)).child(self.t(Key::PresetsEmpty))))

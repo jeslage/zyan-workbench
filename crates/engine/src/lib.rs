@@ -6,6 +6,8 @@ pub mod decoder;
 pub mod edit;
 pub mod export;
 pub mod ffmpeg;
+pub mod presetfile;
 pub mod render;
+pub mod still;
 pub mod storage;
 pub mod styles;
