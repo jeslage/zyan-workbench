@@ -94,7 +94,6 @@ impl Zyan {
         self.params = snapshot.params;
         self.edit = snapshot.edit;
         self.sync_inputs(window, cx);
-        self.zoom.update(cx, |s, cx| s.set_value(self.edit.crop.zoom as f32, window, cx));
         self.push_params();
         self.push_edit();
         cx.notify();

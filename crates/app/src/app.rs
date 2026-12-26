@@ -109,7 +109,6 @@ pub struct Zyan {
     /// The crop window is being adjusted over the whole frame.
     cropping: bool,
     crop_drag: Option<crop::CropDrag>,
-    zoom: Entity<SliderState>,
     /// Size of the picture on screen (the crop's, or the whole frame while cropping).
     frame_size: (u32, u32),
     panel_width: f32,
@@ -214,20 +213,13 @@ impl Zyan {
             }
         })
         .detach();
-        let zoom = cx.new(|_| SliderState::new().min(1.0).max(zyan_engine::edit::MAX_ZOOM as f32).step(0.01).default_value(1.0));
-        cx.subscribe_in(&zoom, window, |this: &mut Self, _, ev: &SliderEvent, window, cx| {
-            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
-                this.set_zoom(*v as f64, window, cx);
-            }
-        })
-        .detach();
         let (renderer, error) = match Renderer::new() {
             Ok(r) => (Some(r), None),
             Err(e) => (None, Some(format!("{}: {e}", Key::ErrorGpu.text(lang)))),
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, queue: Vec::new(), batch: None, batch_dir: None, thumbs_busy: false, recent_files: load_recent_files(), loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, queue: Vec::new(), batch: None, batch_dir: None, thumbs_busy: false, recent_files: load_recent_files(), loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -302,16 +294,16 @@ impl Zyan {
                 if let Some(path) = self.pending.take() {
                     self.note_recent_file(&path);
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    // every opened video joins the list; once there is one, the crop carries over (the batch shares it) and the trim belongs to a clip
-                    let in_list = !self.queue.is_empty();
+                    // every opened video joins the list and keeps its own trim and crop
                     self.add_to_queue(vec![path.clone()], cx);
+                    self.edit = self.queue.iter().find(|i| i.path == path).map_or_else(Edit::default, |i| i.edit);
                     self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
-                    self.edit = if in_list { Edit { trim: None, ..self.edit } } else { Edit::default() };
                     self.history.clear();
                     self.cropping = false;
                     self.frame_size = (width, height);
-                    self.zoom.update(cx, |s, cx| s.set_value(1.0, window, cx));
+                    // the player starts every video with no edit
+                    self.push_edit();
                     self.seek.update(cx, |s, cx| {
                         s.set_max(duration.max(0.001) as f32, window, cx);
                         s.set_value(0.0, window, cx);

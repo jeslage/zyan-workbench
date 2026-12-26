@@ -72,7 +72,6 @@ strings! {
     TrSetOut => ("Set end point (O)", "Endpunkt setzen (O)"),
     TrClearTrim => ("Clear trim", "Schnitt zurücksetzen"),
     FormatOriginal => ("Original", "Original"),
-    CropZoom => ("Zoom", "Zoom"),
     CropReset => ("Reset", "Zurücksetzen"),
     CropDone => ("Done", "Fertig"),
     ExportUpscale => ("The crop is smaller than the output, so it will be enlarged.", "Der Ausschnitt ist kleiner als die Ausgabe und wird vergrößert."),

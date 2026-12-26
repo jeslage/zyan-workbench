@@ -83,12 +83,51 @@ impl Crop {
         self.format == Format::Original && self.zoom <= 1.0 + 1e-9
     }
 
+    /// The largest window of the format that fits a `width` x `height` frame, before the zoom.
+    fn base(&self, width: u32, height: u32) -> (f64, f64) {
+        let (fw, fh) = (width as f64, height as f64);
+        let ratio = self.format.ratio().unwrap_or(fw / fh);
+        if fw / fh > ratio { (fh * ratio, fh) } else { (fw, fw / ratio) }
+    }
+
+    /// The crop after dragging a handle of its window by (`dx`, `dy`) frame pixels, starting from `self`. `handle` is the edge or corner:
+    /// each of x and y is -1 (left/top), 1 (right/bottom) or 0 (not involved), so (0, 0) moves the window. The shape stays that of the
+    /// format, so resizing changes the zoom; the side opposite the handle stays where it is, and an edge handle keeps the other axis centred.
+    pub fn dragged(&self, width: u32, height: u32, handle: (i8, i8), dx: f64, dy: f64) -> Crop {
+        let (fw, fh) = (width as f64, height as f64);
+        let r = self.rect(width, height);
+        let (x0, y0, w0, h0) = (r.x as f64, r.y as f64, r.w as f64, r.h as f64);
+        let (hx, hy) = (handle.0.signum() as f64, handle.1.signum() as f64);
+        if hx == 0.0 && hy == 0.0 {
+            return Crop { cx: (self.cx + dx / fw).clamp(0.0, 1.0), cy: (self.cy + dy / fh).clamp(0.0, 1.0), ..*self };
+        }
+        let (bw, bh) = self.base(width, height);
+        let aspect = bw / bh;
+        // the new width; with both axes involved, the one that moved further wins
+        let from_x = w0 + hx * dx;
+        let from_y = (h0 + hy * dy) * aspect;
+        let w = if hy == 0.0 {
+            from_x
+        } else if hx == 0.0 || (from_y - w0).abs() > (from_x - w0).abs() {
+            from_y
+        } else {
+            from_x
+        };
+        let zoom = (bw / w.max(1.0)).clamp(1.0, MAX_ZOOM);
+        let (w, h) = (bw / zoom, bh / zoom);
+        let centre = |start: f64, len0: f64, len: f64, side: f64| match side {
+            s if s > 0.0 => start + len / 2.0,
+            s if s < 0.0 => start + len0 - len / 2.0,
+            _ => start + len0 / 2.0,
+        };
+        Crop { cx: (centre(x0, w0, w, hx) / fw).clamp(0.0, 1.0), cy: (centre(y0, h0, h, hy) / fh).clamp(0.0, 1.0), zoom, ..*self }
+    }
+
     /// The window on a `width` x `height` frame: the largest one of the format that fits, shrunk by the zoom, moved to the centre
     /// and kept inside the frame.
     pub fn rect(&self, width: u32, height: u32) -> Rect {
         let (fw, fh) = (width as f64, height as f64);
-        let ratio = self.format.ratio().unwrap_or(fw / fh);
-        let (mut w, mut h) = if fw / fh > ratio { (fh * ratio, fh) } else { (fw, fw / ratio) };
+        let (mut w, mut h) = self.base(width, height);
         let zoom = self.zoom.clamp(1.0, MAX_ZOOM);
         w /= zoom;
         h /= zoom;
@@ -137,6 +176,29 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_the_body_moves_the_centre() {
+        let c = Crop { format: Format::Reel, ..Crop::default() }.dragged(1920, 1080, (0, 0), 192.0, -108.0);
+        assert!((c.cx - 0.6).abs() < 1e-9 && (c.cy - 0.4).abs() < 1e-9 && c.zoom == 1.0);
+    }
+
+    #[test]
+    fn dragging_an_edge_in_zooms_and_keeps_the_opposite_edge() {
+        let start = Crop { format: Format::Square, ..Crop::default() };
+        let r0 = start.rect(1920, 1080);
+        // the right edge moves left by a quarter of the width
+        let c = start.dragged(1920, 1080, (1, 0), -(r0.w as f64) / 4.0, 0.0);
+        assert!((c.zoom - 4.0 / 3.0).abs() < 1e-6);
+        let r = c.rect(1920, 1080);
+        assert!(r.x.abs_diff(r0.x) <= 2 && r.w < r0.w && r.h < r0.h);
+    }
+
+    #[test]
+    fn dragging_out_stops_at_the_whole_window() {
+        let c = Crop { format: Format::Reel, zoom: 2.0, ..Crop::default() }.dragged(1920, 1080, (1, 1), 5000.0, 5000.0);
+        assert_eq!(c.zoom, 1.0);
+    }
 
     #[test]
     fn original_keeps_the_whole_frame() {

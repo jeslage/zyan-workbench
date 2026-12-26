@@ -8,7 +8,7 @@ What is built, what is open, and what has not been checked yet. Updated 26 Decem
 - Preview with sound (audio is the clock), loop, original/effect toggle, frame stepping
 - Trim and crop to 9:16, 4:5, 1:1, 16:9
 - Export to MP4 with quality (High, Balanced, Small file) and encoder (Software, Hardware), still frames as PNG/JPEG
-- Batch export with a video list beside the preview
+- Batch export with a video list beside the preview; every video keeps its own trim and crop
 - Undo and redo, recent files, resizable panel, English and German
 - Packaging: `scripts/bundle.sh` builds an unsigned `.app` and `.dmg`
 
@@ -21,7 +21,6 @@ What is built, what is open, and what has not been checked yet. Updated 26 Decem
 | Text and logo overlay | A title or logo in the band's style on the picture | The brand font and logo |
 | Several clips on a timeline | Cut, reorder and trim clips into one reel | The biggest step: the real editor |
 | Brand template and After Effects layers | Template as JSON (title, logo, end card slots), alpha clips (ProRes 4444, PNG sequences) and Lottie layers | One or two real reel examples to design around |
-| Per-video trim and crop in a batch | Each video keeps its own trim and crop window | A per-clip edit store |
 
 ## Next: smaller features
 
@@ -44,7 +43,6 @@ What is built, what is open, and what has not been checked yet. Updated 26 Decem
 - Scrubbing a long, high-bitrate clip can take up to half a second per seek (a frame cache would fix it)
 - Placeholder text in inputs does not follow a live language change
 - Hardware encoding at High quality is slightly softer than Software at High
-- A batch ignores per-clip trims
 
 ## Not verified yet
 

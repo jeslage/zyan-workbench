@@ -1,6 +1,5 @@
 //! Trim and crop: the in/out points on the seek bar, and the crop mode where the window to keep is dragged over the whole frame.
 
-use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::edit::{Crop, Format, MAX_ZOOM, MIN_TRIM};
@@ -12,17 +11,24 @@ use crate::icons::icon;
 use crate::player::Command;
 use crate::theme::*;
 
-/// A drag of the crop window: where the pointer and the window's centre were when it began.
+/// A drag of the crop window or one of its edges or corners: where the pointer and the crop were when it began.
 #[derive(Clone, Copy)]
 pub(super) struct CropDrag {
     pointer: Point<Pixels>,
-    cx: f64,
-    cy: f64,
+    start: Crop,
+    /// -1, 0 or 1 on each axis for the edge or corner being dragged; (0, 0) moves the whole window.
+    handle: (i8, i8),
 }
 
 impl Zyan {
-    /// Tells the player about the current trim and crop.
-    pub(super) fn push_edit(&self) {
+    /// Tells the player about the current trim and crop, and remembers them for this video.
+    pub(super) fn push_edit(&mut self) {
+        // the queue keeps each video's edit, so switching videos and the batch use the right one
+        if let Some(path) = self.source.as_ref().map(|s| &s.path) {
+            if let Some(item) = self.queue.iter_mut().find(|i| &i.path == path) {
+                item.edit = self.edit;
+            }
+        }
         self.player.send(Command::Edit(Box::new(self.edit)));
     }
 
@@ -88,18 +94,16 @@ impl Zyan {
         cx.notify();
     }
 
-    pub(super) fn set_zoom(&mut self, zoom: f64, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_zoom(&mut self, zoom: f64, cx: &mut Context<Self>) {
         self.checkpoint(true);
         self.edit.crop.zoom = zoom.clamp(1.0, MAX_ZOOM);
-        self.zoom.update(cx, |s, cx| s.set_value(self.edit.crop.zoom as f32, window, cx));
         self.push_edit();
         cx.notify();
     }
 
-    fn reset_crop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reset_crop(&mut self, cx: &mut Context<Self>) {
         self.checkpoint(false);
         self.edit.crop = Crop::default();
-        self.zoom.update(cx, |s, cx| s.set_value(1.0, window, cx));
         self.push_edit();
         cx.notify();
     }
@@ -127,10 +131,12 @@ impl Zyan {
         if w <= px(0.) || h <= px(0.) {
             return;
         }
+        let Some((sw, sh)) = self.source.as_ref().map(|s| (s.width, s.height)) else { return };
         self.checkpoint(true);
-        // the window follows the pointer
-        self.edit.crop.cx = (drag.cx + ((pointer.x - drag.pointer.x) / w) as f64).clamp(0.0, 1.0);
-        self.edit.crop.cy = (drag.cy + ((pointer.y - drag.pointer.y) / h) as f64).clamp(0.0, 1.0);
+        // the pointer's travel as pixels of the frame; the window follows it, or its edge does
+        let dx = ((pointer.x - drag.pointer.x) / w) as f64 * sw as f64;
+        let dy = ((pointer.y - drag.pointer.y) / h) as f64 * sh as f64;
+        self.edit.crop = drag.start.dragged(sw, sh, drag.handle, dx, dy);
         self.push_edit();
         cx.notify();
     }
@@ -143,26 +149,58 @@ impl Zyan {
         let (x, y) = (w * (r.x as f32 / sw as f32), h * (r.y as f32 / sh as f32));
         let (kw, kh) = (w * (r.w as f32 / sw as f32), h * (r.h as f32 / sh as f32));
         let dim = || div().absolute().bg(rgba(0x000000a0));
-        div()
-            .id("crop-picture")
-            .relative()
-            .w(w)
-            .h(h)
+        // edges (strips) and corners (knobs), centred on the window's border so they sit on the line; later ones on top
+        const EDGE: f32 = 14.0;
+        const KNOB: f32 = 18.0;
+        let handles: Vec<_> = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+            .into_iter()
+            .map(|handle: (i8, i8)| {
+                let corner = handle.0 != 0 && handle.1 != 0;
+                // along an edge the strip stops where the corner knobs begin
+                let bw = if handle.0 == 0 { (kw - px(KNOB)).max(px(0.)) } else if corner { px(KNOB) } else { px(EDGE) };
+                let bh = if handle.1 == 0 { (kh - px(KNOB)).max(px(0.)) } else if corner { px(KNOB) } else { px(EDGE) };
+                let left = match handle.0 { -1 => x - bw / 2.0, 1 => x + kw - bw / 2.0, _ => x + px(KNOB / 2.0) };
+                let top = match handle.1 { -1 => y - bh / 2.0, 1 => y + kh - bh / 2.0, _ => y + px(KNOB / 2.0) };
+                let d = div().id(("crop-handle", (handle.0 + 1) as usize * 3 + (handle.1 + 1) as usize)).absolute().left(left).top(top).w(bw).h(bh);
+                let d = match handle {
+                    (0, _) => d.cursor_ns_resize(),
+                    (_, 0) => d.cursor_ew_resize(),
+                    (a, b) if a == b => d.cursor_nwse_resize(),
+                    _ => d.cursor_nesw_resize(),
+                };
+                d.when(corner, |d| d.flex().items_center().justify_center().child(div().size(px(9.)).rounded(px(2.)).bg(rgb(0xffffff))))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        this.crop_drag = Some(CropDrag { pointer: e.position, start: this.edit.crop, handle });
+                        cx.stop_propagation();
+                    }))
+            })
+            .collect();
+        // the picture and the shading are clipped to rounded corners; the handles sit outside that, half over the border
+        let clipped = div()
+            .absolute()
+            .size_full()
             .rounded(px(R_SM))
             .overflow_hidden()
-            .cursor_move()
             .child(img(image.clone()).w(w).h(h))
             .child(dim().top_0().left_0().w(w).h(y))
             .child(dim().top(y + kh).left_0().w(w).h(h - y - kh))
             .child(dim().top(y).left_0().w(x).h(kh))
             .child(dim().top(y).left(x + kw).w(w - x - kw).h(kh))
-            .child(div().absolute().top(y).left(x).w(kw).h(kh).border_2().border_color(rgb(0xffffff)))
+            .child(div().absolute().top(y).left(x).w(kw).h(kh).border_2().border_color(rgb(0xffffff)));
+        div()
+            .id("crop-picture")
+            .relative()
+            .w(w)
+            .h(h)
+            .cursor_move()
+            .child(clipped)
+            .children(handles)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, _| {
-                this.crop_drag = Some(CropDrag { pointer: e.position, cx: this.edit.crop.cx, cy: this.edit.crop.cy });
+                this.crop_drag = Some(CropDrag { pointer: e.position, start: this.edit.crop, handle: (0, 0) });
             }))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let dy = e.delta.pixel_delta(px(16.)).y / px(1.);
-                this.set_zoom(this.edit.crop.zoom * (1.0 + dy as f64 * 0.004), window, cx);
+                this.set_zoom(this.edit.crop.zoom * (1.0 + dy as f64 * 0.004), cx);
             }))
     }
 
@@ -220,9 +258,7 @@ impl Zyan {
                     .child(chip(Format::Portrait, "4:5"))
                     .child(chip(Format::Square, "1:1"))
                     .child(chip(Format::Wide, "16:9"))
-                    .child(div().ml_2().text_xs().text_color(rgb(MUTED)).child(self.t(Key::CropZoom)))
-                    .child(div().w(px(120.)).child(Slider::new(&self.zoom)))
-                    .child(button("crop-reset", self.t(Key::CropReset), false).on_click(cx.listener(|this, _, window, cx| this.reset_crop(window, cx))))
+                    .child(button("crop-reset", self.t(Key::CropReset), false).on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))))
                     .child(button("crop-done", self.t(Key::CropDone), true).on_click(cx.listener(|this, _, _, cx| this.leave_crop(cx)))),
             )
     }

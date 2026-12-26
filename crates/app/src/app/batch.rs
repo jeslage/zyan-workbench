@@ -1,11 +1,11 @@
-//! Batch export: several videos queued up and exported one after another with the same look, crop format, size and quality.
+//! Batch export: several videos queued up and exported one after another with the same look, size and quality, each with its own trim and crop.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use zyan_engine::edit::Edit;
+use zyan_engine::edit::{Crop, Edit};
 use zyan_engine::export::{ExportOptions, Status};
 
 use super::controls::icon_button;
@@ -35,6 +35,8 @@ pub(super) enum Thumb {
 
 pub(super) struct BatchItem {
     pub path: PathBuf,
+    /// This video's own trim and crop.
+    pub edit: Edit,
     status: ItemStatus,
     thumb: Thumb,
 }
@@ -71,7 +73,9 @@ impl Zyan {
     pub(super) fn add_to_queue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in paths {
             if path.is_file() && is_video(&path) && !self.queue.iter().any(|i| i.path == path) {
-                self.queue.push(BatchItem { path, status: ItemStatus::Waiting, thumb: Thumb::Pending });
+                // a new video starts with the current crop format (a batch is usually all reels), centred and unzoomed, untrimmed
+                let edit = Edit { crop: Crop { format: self.edit.crop.format, ..Crop::default() }, trim: None };
+                self.queue.push(BatchItem { path, edit, status: ItemStatus::Waiting, thumb: Thumb::Pending });
             }
         }
         self.load_queue_thumbs(cx);
@@ -125,8 +129,7 @@ impl Zyan {
                 input_path: self.queue[index].path.to_string_lossy().into_owned(),
                 output_path: out.to_string_lossy().into_owned(),
                 params: self.params.clone(),
-                // the crop format, zoom and centre are shared; a trim belongs to one clip
-                edit: Edit { trim: None, ..self.edit },
+                edit: self.queue[index].edit,
                 short_side: Some(self.export_height),
                 fps: (self.export_fps > 0).then_some(self.export_fps as f64),
                 quality: self.export_quality,
@@ -354,10 +357,18 @@ impl Zyan {
                         .items_center()
                         .justify_center()
                         .when_some(match &item.thumb { Thumb::Ready(image, w, h) => Some((image.clone(), *w, *h)), _ => None }, |d, (image, w, h)| {
-                            // fitted by hand: shown whole, letterboxed
+                            // the part of the frame this video's crop keeps, fitted by hand: shown whole, letterboxed
                             let (box_w, box_h) = (SIDEBAR_WIDTH - 24.0 - 12.0, (SIDEBAR_WIDTH - 24.0 - 12.0) * 9.0 / 16.0);
-                            let scale = (box_w / w as f32).min(box_h / h as f32);
-                            d.child(img(image).w(px(w as f32 * scale)).h(px(h as f32 * scale)))
+                            let r = item.edit.crop.rect(w, h);
+                            let scale = (box_w / r.w as f32).min(box_h / r.h as f32);
+                            d.child(
+                                div()
+                                    .relative()
+                                    .w(px(r.w as f32 * scale))
+                                    .h(px(r.h as f32 * scale))
+                                    .overflow_hidden()
+                                    .child(div().absolute().left(px(-(r.x as f32) * scale)).top(px(-(r.y as f32) * scale)).child(img(image).w(px(w as f32 * scale)).h(px(h as f32 * scale)))),
+                            )
                         })
                         .when_some(badge, |d, badge| d.child(div().absolute().bottom(px(4.)).right(px(4.)).p(px(3.)).rounded_full().bg(rgba(0x000000b0)).child(badge)))
                         .when(!self.batch_running(), |d| {
