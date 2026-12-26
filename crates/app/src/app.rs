@@ -6,6 +6,7 @@ use std::time::Duration;
 mod controls;
 mod crop;
 mod still;
+mod history;
 mod presets;
 mod transport;
 
@@ -102,6 +103,7 @@ pub struct Zyan {
     frame_size: (u32, u32),
     panel_width: f32,
     /// The resize handle is being dragged.
+    history: history::History<history::Snapshot>,
     resizing: bool,
     /// The setting being typed into, and its text field.
     editing: Option<&'static str>,
@@ -167,6 +169,7 @@ impl Zyan {
                     0 => this.params.duo_dark = hex,
                     1 => this.params.duo_mid = hex,
                     _ => this.params.duo_light = hex,
+                    this.checkpoint(true);
                 }
                 this.push_params();
                 cx.notify();
@@ -180,6 +183,7 @@ impl Zyan {
             if let SliderEvent::Change(SliderValue::Single(v)) = ev {
                 this.time = *v as f64;
                 this.player.send(Command::Seek(*v as f64));
+                this.checkpoint(true);
                 cx.notify();
             }
         })
@@ -205,7 +209,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), history: Default::default(), edit: Edit::default(), cropping: false, crop_drag: None, zoom, frame_size: (16, 9), panel_width: settings::get("panelWidth").and_then(|v| v.as_f64()).map_or(PANEL_MIN, |w| (w as f32).clamp(PANEL_MIN, PANEL_MAX)), resizing: false, compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, export_started: None, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_quality: Quality::default(), export_encoder: settings::get("encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -265,6 +269,7 @@ impl Zyan {
                     self.source = Some(Source { path, name, width, height, duration, fps, has_audio });
                     self.time = 0.0;
                     self.edit = Edit::default();
+                    self.history.clear();
                     self.cropping = false;
                     self.frame_size = (width, height);
                     self.zoom.update(cx, |s, cx| s.set_value(1.0, window, cx));
@@ -345,6 +350,7 @@ impl Zyan {
             .ok();
         })
         .detach();
+        self.checkpoint(false);
         cx.notify();
     }
 
@@ -352,6 +358,7 @@ impl Zyan {
         let this = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let lang = this.read(cx).lang;
+        self.checkpoint(false);
             let switch = div().flex().gap_1().p(px(3.)).rounded(px(9.)).bg(rgb(FIELD)).children(Lang::ALL.map(|l| {
                 let this = this.clone();
                 div()

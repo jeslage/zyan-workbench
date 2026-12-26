@@ -32,6 +32,7 @@ impl Zyan {
 
     /// Stores a trim, dropping it when it covers the whole video.
     fn set_trim(&mut self, start: f64, end: f64, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         let duration = self.duration();
         self.edit.trim = (start > 0.0 || end < duration).then_some((start, end));
         self.push_edit();
@@ -55,6 +56,7 @@ impl Zyan {
     }
 
     pub(super) fn clear_trim(&mut self, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         self.edit.trim = None;
         self.push_edit();
         cx.notify();
@@ -80,12 +82,14 @@ impl Zyan {
     }
 
     fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         self.edit.crop.format = format;
         self.push_edit();
         cx.notify();
     }
 
     pub(super) fn set_zoom(&mut self, zoom: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.checkpoint(true);
         self.edit.crop.zoom = zoom.clamp(1.0, MAX_ZOOM);
         self.zoom.update(cx, |s, cx| s.set_value(self.edit.crop.zoom as f32, window, cx));
         self.push_edit();
@@ -93,6 +97,7 @@ impl Zyan {
     }
 
     fn reset_crop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.checkpoint(false);
         self.edit.crop = Crop::default();
         self.zoom.update(cx, |s, cx| s.set_value(1.0, window, cx));
         self.push_edit();
@@ -122,6 +127,7 @@ impl Zyan {
             return;
         }
         // the window follows the pointer
+        self.checkpoint(true);
         self.edit.crop.cx = (drag.cx + ((pointer.x - drag.pointer.x) / w) as f64).clamp(0.0, 1.0);
         self.edit.crop.cy = (drag.cy + ((pointer.y - drag.pointer.y) / h) as f64).clamp(0.0, 1.0);
         self.push_edit();

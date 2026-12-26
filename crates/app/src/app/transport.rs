@@ -13,7 +13,7 @@ use crate::theme::*;
 use crate::tooltip::LiveTip;
 use crate::tooltip::text_tip;
 
-actions!(zyan, [SetIn, SetOut, CloseCrop, TogglePlay, Back, Forward, BackFar, ForwardFar, StepBack, StepForward]);
+actions!(zyan, [Undo, Redo, SetIn, SetOut, CloseCrop, TogglePlay, Back, Forward, BackFar, ForwardFar, StepBack, StepForward]);
 
 pub fn bind_keys(cx: &mut App) {
     // not while typing: a text field has the "Input" context and needs the space bar for itself
@@ -25,6 +25,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-left", BackFar, ctx),
         KeyBinding::new("shift-right", ForwardFar, ctx),
         KeyBinding::new(",", StepBack, ctx),
+        KeyBinding::new("cmd-z", Undo, ctx),
+        KeyBinding::new("cmd-shift-z", Redo, ctx),
+        KeyBinding::new("cmd-y", Redo, ctx),
         KeyBinding::new("i", SetIn, ctx),
         KeyBinding::new("o", SetOut, ctx),
         KeyBinding::new("escape", CloseCrop, ctx),
@@ -77,6 +80,8 @@ impl Zyan {
             .on_action(cx.listener(|this, _: &Forward, _, cx| this.nudge(1.0, cx)))
             .on_action(cx.listener(|this, _: &BackFar, _, cx| this.nudge(-5.0, cx)))
             .on_action(cx.listener(|this, _: &ForwardFar, _, cx| this.nudge(5.0, cx)))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &SetIn, _, cx| this.set_in(cx)))
             .on_action(cx.listener(|this, _: &SetOut, _, cx| this.set_out(cx)))
             .on_action(cx.listener(|this, _: &CloseCrop, _, cx| this.leave_crop(cx)))

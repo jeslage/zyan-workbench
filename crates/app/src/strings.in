@@ -26,6 +26,8 @@ strings! {
     GroupTrails => ("Trails", "Spuren"),
     GroupTrailMotion => ("Trail motion", "Spurbewegung"),
     GroupContrast => ("Contrast", "Kontrast"),
+    ToolUndo => ("Undo (⌘Z)", "Rückgängig (⌘Z)"),
+    ToolRedo => ("Redo (⇧⌘Z)", "Wiederholen (⇧⌘Z)"),
     GroupColour => ("Colour", "Farbe"),
     GroupDuotone => ("Duotone", "Duoton"),
     GroupTexture => ("Texture", "Textur"),

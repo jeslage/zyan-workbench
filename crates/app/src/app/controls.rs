@@ -88,6 +88,8 @@ impl Zyan {
         let tools = div()
             .flex()
             .gap(px(2.))
+            .child(icon_button("undo", icon("undo-2"), self.t(Key::ToolUndo)).when(!self.history.can_undo(), |d| d.opacity(0.35)).on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))))
+            .child(icon_button("redo", icon("redo-2"), self.t(Key::ToolRedo)).when(!self.history.can_redo(), |d| d.opacity(0.35)).on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))))
             .child(icon_button("reset-all", icon("rotate-ccw"), self.t(Key::ToolResetAll)).on_click(cx.listener(|this, _, window, cx| {
                 let defaults = styles::defaults(this.params.style);
                 this.apply(defaults, window, cx);
