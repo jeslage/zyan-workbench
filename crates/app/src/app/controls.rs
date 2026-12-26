@@ -1,13 +1,19 @@
 //! The Controls tab: style switch, tools, collapsible groups of sliders and the duotone colours.
 
-use gpui_kit::component::color_picker::ColorPicker;
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerState};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zyan_engine::render::{Params, Style};
+use zyan_engine::storage::{self, Store};
 use zyan_engine::styles::{self, Control, Group};
 
 use super::Zyan;
+use crate::settings;
 use crate::i18n::{self, Key, Lang};
 use crate::theme::*;
 use crate::icons::{icon, icon_sm};
@@ -135,7 +141,7 @@ impl Zyan {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .py(px(10.))
+                    .py(px(if self.compact { 6. } else { 10. }))
                     .text_xs()
                     .text_color(rgb(MUTED))
                     .cursor_pointer().active(|s| s.opacity(0.8))
@@ -146,6 +152,8 @@ impl Zyan {
                         if !this.closed.remove(&group) {
                             this.closed.insert(group);
                         }
+                        let names: Vec<String> = this.closed.iter().map(|g| format!("{g:?}")).collect();
+                        settings::set("closedGroups", names.into());
                         cx.notify();
                     })),
             )
@@ -154,7 +162,7 @@ impl Zyan {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
+                        .gap(px(if self.compact { 8. } else { 14. }))
                         .pt(px(4.))
                         .children(controls.iter().filter(|c| c.group == group).map(|c| self.slider_row(c, defaults.get(c.key).unwrap_or_default(), cx)))
                         .when(group == Group::Duotone, |d| d.child(self.duotone_colors(cx))),
@@ -169,7 +177,7 @@ impl Zyan {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(if self.compact { 2. } else { 6. }))
             .child(
                 div()
                     .flex()
@@ -216,7 +224,7 @@ impl Zyan {
                             .tooltip(text_tip(info)),
                     )
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(rgb(0xffffff)).child(format!("{:.*}", decimals(c.step), value))),
+                    .child(self.value_field(c, value, cx)),
             )
             .child(Slider::new(&self.sliders[key]))
     }
@@ -236,7 +244,7 @@ impl Zyan {
                     .flex_col()
                     .items_center()
                     .gap_1()
-                    .child(ColorPicker::new(picker))
+                    .child(self.colour_picker(picker))
                     .child(
                         div()
                             .flex()
@@ -271,5 +279,127 @@ impl Zyan {
                 std::mem::swap(&mut params.duo_dark, &mut params.duo_light);
                 this.apply(params, window, cx);
             })))
+    }
+}
+
+const RECENT_MAX: usize = 10;
+
+fn all_groups() -> Vec<Group> {
+    let mut groups = Vec::new();
+    for c in styles::STYLES.iter().flat_map(|s| styles::controls(*s)) {
+        if !groups.contains(&c.group) {
+            groups.push(c.group);
+        }
+    }
+    groups
+}
+
+/// The groups the user collapsed last time (stored by name, so reordering the enum can't scramble them).
+pub(super) fn load_closed() -> HashSet<Group> {
+    let names: Vec<String> = settings::get("closedGroups").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    all_groups().into_iter().filter(|g| names.contains(&format!("{g:?}"))).collect()
+}
+
+pub(super) fn load_recent() -> Vec<String> {
+    storage::read(Store::RecentColors).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn control(key: &str) -> Option<Control> {
+    styles::STYLES.iter().flat_map(|s| styles::controls(*s)).find(|c| c.key == key)
+}
+
+impl Zyan {
+    /// Remembers a picked colour once the pointer has settled on it, so a drag across the spectrum doesn't fill the list.
+    pub(super) fn note_recent(&mut self, hex: String, cx: &mut Context<Self>) {
+        self.recent_gen += 1;
+        let generation = self.recent_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            this.update(cx, |this, cx| {
+                if this.recent_gen != generation {
+                    return;
+                }
+                this.recent.retain(|c| !c.eq_ignore_ascii_case(&hex));
+                this.recent.insert(0, hex);
+                this.recent.truncate(RECENT_MAX);
+                if let Ok(json) = serde_json::to_string(&this.recent) {
+                    storage::write(Store::RecentColors, &json);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn start_edit(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = control(key) else { return };
+        let text = format!("{:.*}", decimals(c.step), self.params.get(key).unwrap_or_default());
+        self.editing = Some(key);
+        self.value_input.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Applies the typed number, clamped to the control's range; anything that isn't a number is dropped.
+    pub(super) fn commit_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.editing.take() else { return };
+        let typed = self.value_input.read(cx).value().trim().replace(',', ".");
+        if let (Ok(v), Some(c)) = (typed.parse::<f64>(), control(key)) {
+            if v.is_finite() {
+                self.set_param(key, v.clamp(c.min, c.max), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn value_field(&self, c: &Control, value: f64, cx: &mut Context<Self>) -> AnyElement {
+        let key = c.key;
+        if self.editing == Some(key) {
+            return div()
+                .w(px(64.))
+                .h(px(22.))
+                .overflow_hidden()
+                .rounded(px(R_SM))
+                .border_1()
+                .border_color(rgb(ACCENT))
+                .bg(rgb(FIELD))
+                .text_xs()
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" {
+                        this.editing = None;
+                        cx.notify();
+                    }
+                }))
+                .child(Input::new(&self.value_input).appearance(false))
+                .into_any_element();
+        }
+        div()
+            .id(SharedString::from(format!("value-{key}")))
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .px(px(6.))
+            .rounded(px(R_SM))
+            .text_xs()
+            .text_color(rgb(0xffffff))
+            .cursor_text()
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(format!("{:.*}", decimals(c.step), value))
+            .on_click(cx.listener(move |this, _, window, cx| this.start_edit(key, window, cx)))
+            .into_any_element()
+    }
+}
+
+impl Zyan {
+    fn colour_picker(&self, picker: &Entity<ColorPickerState>) -> ColorPicker {
+        let picker = ColorPicker::new(picker);
+        if self.recent.is_empty() {
+            picker
+        } else {
+            picker.featured_colors(self.recent.iter().map(|hex| hex_to_hsla(hex)).collect())
+        }
     }
 }

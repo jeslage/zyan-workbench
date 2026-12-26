@@ -6,6 +6,7 @@ strings! {
     ErrorOpen => ("Couldn't open this video: {error}", "Dieses Video konnte nicht geöffnet werden: {error}"),
     AppDrop => ("Drop a video or click to upload", "Video hierher ziehen oder zum Hochladen klicken"),
     LangLabel => ("Language", "Sprache"),
+    SettingsCompact => ("Compact controls", "Kompakte Regler"),
     SettingsTitle => ("Settings", "Einstellungen"),
     SettingsClose => ("Close", "Schließen"),
     TabControls => ("Controls", "Regler"),

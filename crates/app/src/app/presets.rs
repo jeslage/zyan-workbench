@@ -276,5 +276,11 @@ impl Zyan {
             }
         })
         .detach();
+        cx.subscribe_in(&self.value_input.clone(), window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_value(window, cx);
+            }
+        })
+        .detach();
     }
 }

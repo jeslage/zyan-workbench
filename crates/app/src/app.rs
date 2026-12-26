@@ -11,6 +11,7 @@ pub(crate) use presets::bgra_image;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,6 +23,7 @@ use zyan_engine::styles::{self, Group};
 
 use crate::i18n::{self, Key, Lang};
 use crate::player::{Command, Event, Player};
+use crate::settings;
 use crate::icons::icon;
 use controls::icon_button;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -80,6 +82,14 @@ pub struct Zyan {
     /// Shadows, midtones, highlights.
     duo: [Entity<ColorPickerState>; 3],
     closed: HashSet<Group>,
+    /// Tighter spacing in the Controls tab.
+    compact: bool,
+    /// The setting being typed into, and its text field.
+    editing: Option<&'static str>,
+    value_input: Entity<InputState>,
+    /// Colours picked lately, newest first, as hex.
+    recent: Vec<String>,
+    recent_gen: u64,
     /// Each style's last settings, so flipping styles doesn't lose tweaks.
     memory: HashMap<Style, Params>,
     toast: Option<String>,
@@ -130,6 +140,7 @@ impl Zyan {
             cx.subscribe_in(&picker, window, move |this: &mut Self, _, ev: &ColorPickerEvent, _, cx| {
                 let ColorPickerEvent::Change(Some(color)) = ev else { return };
                 let hex = controls::hsla_to_hex(*color);
+                this.note_recent(hex.clone(), cx);
                 match i {
                     0 => this.params.duo_dark = hex,
                     1 => this.params.duo_mid = hex,
@@ -165,7 +176,7 @@ impl Zyan {
         };
         // progress is polled by the UI (see `watch_export`), so the change callback has nothing to do
         let exports = Exports::new(|_| {});
-        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: HashSet::new(), memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
+        let mut zyan = Zyan { lang, tab: Tab::Controls, params, source: None, renderer, image: None, player, pending: None, loading: false, time: 0.0, playing: false, looping: true, original: false, muted: true, seek, focus: cx.focus_handle(), error, sliders, duo, closed: controls::load_closed(), compact: settings::get("compact").and_then(|v| v.as_bool()).unwrap_or(false), editing: None, value_input: presets::input(window, cx, ""), recent: controls::load_recent(), recent_gen: 0, memory: HashMap::new(), toast: None, toast_id: 0, export: exports.state(), exports, saved: presets::load_saved(), name_input: presets::input(window, cx, Key::PresetsPlaceholder.text(lang)), renaming: None, rename_input: presets::input(window, cx, Key::PresetsNameAria.text(lang)), thumbs: HashMap::new(), thumb_source: None, thumbs_dirty: true, export_height: 1080, export_fps: 0 };
         zyan.sync_inputs(window, cx);
         zyan.wire_inputs(window, cx);
         window.focus(&zyan.focus, cx);
@@ -327,7 +338,26 @@ impl Zyan {
                         })
                     })
             }));
-            dialog.title(Key::SettingsTitle.text(lang)).child(div().flex().items_center().justify_between().child(Key::LangLabel.text(lang)).child(switch))
+            let compact = this.read(cx).compact;
+            let compact_row = {
+                let this = this.clone();
+                div().flex().items_center().justify_between().child(Key::SettingsCompact.text(lang)).child(Switch::new("compact").checked(compact).on_click(move |checked, _, cx| {
+                    let on = *checked;
+                    settings::set("compact", on.into());
+                    this.update(cx, |this, cx| {
+                        this.compact = on;
+                        cx.notify();
+                    });
+                }))
+            };
+            dialog.title(Key::SettingsTitle.text(lang)).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().flex().items_center().justify_between().child(Key::LangLabel.text(lang)).child(switch))
+                    .child(compact_row),
+            )
         });
     }
 

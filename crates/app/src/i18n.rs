@@ -1,6 +1,5 @@
 //! All user-facing text. Every key needs both languages, so a missing translation does not compile.
 
-use zyan_engine::storage::{self, Store};
 use zyan_engine::styles::Group;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,10 +18,9 @@ impl Lang {
         }
     }
 
-    /// The saved choice (`{"lang": "de"}` in settings.json), else the system language.
+    /// The saved choice (`"lang": "de"` in settings.json), else the system language.
     pub fn load() -> Lang {
-        let saved = storage::read(Store::Settings).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["lang"].as_str().map(str::to_owned));
-        match saved.as_deref() {
+        match crate::settings::get("lang").as_ref().and_then(|v| v.as_str()) {
             Some("de") => Lang::De,
             Some("en") => Lang::En,
             _ => system(),
@@ -30,7 +28,7 @@ impl Lang {
     }
 
     pub fn save(self) {
-        storage::write(Store::Settings, &format!("{{\n  \"lang\": \"{}\"\n}}", self.code()));
+        crate::settings::set("lang", self.code().into());
     }
 }
 

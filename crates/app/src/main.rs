@@ -3,6 +3,7 @@ mod audio;
 mod i18n;
 mod icons;
 mod player;
+mod settings;
 mod theme;
 mod tooltip;
 
