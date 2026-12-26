@@ -1,0 +1,15 @@
+[package]
+name = "zyan"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+zyan-engine = { path = "../engine" }
+gpui-kit = "1.1.0"
+image = { version = "0.25.1", default-features = false }
+smallvec = "1.6"
+async-channel = "2"
+cpal = "0.18"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }

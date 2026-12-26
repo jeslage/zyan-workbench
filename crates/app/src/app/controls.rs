@@ -1,0 +1,274 @@
+//! The Controls tab: style switch, tools, collapsible groups of sliders and the duotone colours.
+
+use gpui_kit::component::color_picker::ColorPicker;
+use gpui_kit::component::slider::Slider;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use zyan_engine::render::{Params, Style};
+use zyan_engine::styles::{self, Control, Group};
+
+use super::Zyan;
+use crate::i18n::{self, Key, Lang};
+use crate::theme::*;
+
+pub(super) fn hex_to_hsla(hex: &str) -> Hsla {
+    rgb(u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0)).into()
+}
+
+pub(super) fn hsla_to_hex(color: Hsla) -> String {
+    let c: Rgba = color.into();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b))
+}
+
+/// The explicit midtone, or the straight blend of the other two colours, which is what an automatic midtone renders as.
+pub(super) fn mid_or_auto(p: &Params) -> String {
+    if !p.duo_mid.is_empty() {
+        return p.duo_mid.clone();
+    }
+    let channel = |hex: &str, i: usize| u32::from_str_radix(hex.get(1 + i * 2..3 + i * 2).unwrap_or("00"), 16).unwrap_or(0);
+    let mix: Vec<String> = (0..3).map(|i| format!("{:02x}", (channel(&p.duo_dark, i) + channel(&p.duo_light, i)).div_ceil(2))).collect();
+    format!("#{}", mix.concat())
+}
+
+/// Decimal places that show a slider's step.
+fn decimals(step: f64) -> usize {
+    (-step.log10()).ceil().max(0.0) as usize
+}
+
+pub(super) fn icon_button(id: impl Into<ElementId>, glyph: &'static str, tip: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(30.))
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_color(rgb(MUTED))
+        .hover(|s| s.bg(rgb(0x26262c)).text_color(rgb(0xffffff)))
+        .child(glyph)
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+}
+
+impl Zyan {
+    pub(super) fn controls_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = self.params.style;
+        let controls = styles::controls(style);
+        let defaults = styles::defaults(style);
+        let mut groups: Vec<Group> = Vec::new();
+        for c in &controls {
+            if !groups.contains(&c.group) {
+                groups.push(c.group);
+            }
+        }
+        let switch = div().flex().p(px(3.)).gap(px(2.)).rounded(px(9.)).bg(rgb(FIELD)).children([(Style::Blob, Key::StyleBlob), (Style::Trails, Key::StyleTrails)].map(|(s, key)| {
+            div()
+                .id(key.text(Lang::En))
+                .px_3()
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_xs()
+                .cursor_pointer()
+                .when(style == s, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0a0a)).font_weight(FontWeight::SEMIBOLD))
+                .when(style != s, |d| d.text_color(rgb(0x9a9aa3)).hover(|s| s.text_color(rgb(0xffffff))))
+                .child(self.t(key))
+                .on_click(cx.listener(move |this, _, window, cx| this.switch_style(s, window, cx)))
+        }));
+        let tools = div()
+            .flex()
+            .gap(px(2.))
+            .child(icon_button("reset-all", "↺", self.t(Key::ToolResetAll)).on_click(cx.listener(|this, _, window, cx| {
+                let defaults = styles::defaults(this.params.style);
+                this.apply(defaults, window, cx);
+            })))
+            .child(icon_button("copy", "⧉", self.t(Key::ToolCopy)).on_click(cx.listener(|this, _, _, cx| {
+                match serde_json::to_string_pretty(&this.params) {
+                    Ok(json) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(json));
+                        this.flash(this.t(Key::ToolCopied), cx);
+                    }
+                    Err(_) => this.flash(this.t(Key::ToolCopyFailed), cx),
+                }
+            })))
+            .child(icon_button("paste", "⎘", self.t(Key::ToolPaste)).on_click(cx.listener(|this, _, window, cx| this.paste_settings(window, cx))));
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().justify_between().items_center().pt(px(10.)).child(switch).child(tools))
+            .children(groups.into_iter().enumerate().map(|(i, g)| self.group(i, g, &controls, &defaults, cx)))
+    }
+
+    /// Merges the clipboard's JSON over the current settings, like the old copy/paste of the web UI.
+    fn paste_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pasted = cx.read_from_clipboard().and_then(|c| c.text()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let merged = pasted.as_ref().and_then(|v| v.as_object()).and_then(|over| {
+            let mut base = serde_json::to_value(&self.params).ok()?;
+            base.as_object_mut()?.extend(over.clone());
+            serde_json::from_value::<Params>(base).ok()
+        });
+        match merged {
+            Some(params) => {
+                self.apply(params, window, cx);
+                self.flash(self.t(Key::ToolPasted), cx);
+            }
+            None => self.flash(self.t(Key::ToolInvalidJson), cx),
+        }
+    }
+
+    fn group(&self, index: usize, group: Group, controls: &[Control], defaults: &Params, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = !self.closed.contains(&group);
+        div()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(rgb(0x1c1c21))
+            .pt(px(4.))
+            .pb(px(8.))
+            .child(
+                div()
+                    .id(("group", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .py(px(10.))
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(0xffffff)))
+                    .child(if open { "▾" } else { "▸" })
+                    .child(self.t(i18n::group_title(group)).to_uppercase())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.closed.remove(&group) {
+                            this.closed.insert(group);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .pt(px(4.))
+                        .children(controls.iter().filter(|c| c.group == group).map(|c| self.slider_row(c, defaults.get(c.key).unwrap_or_default(), cx)))
+                        .when(group == Group::Duotone, |d| d.child(self.duotone_colors(cx))),
+                )
+            })
+    }
+
+    fn slider_row(&self, c: &Control, default: f64, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = c.key;
+        let value = self.params.get(key).unwrap_or_default();
+        let info = self.t(i18n::control_info(c.group, key));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_sm()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("label-{key}")))
+                            .text_color(rgb(0xd6d6dc))
+                            .child(self.t(i18n::control_label(c.group, key)))
+                            .tooltip({
+                                let tip = self.t(Key::SliderDblclick);
+                                move |window, cx| Tooltip::new(tip).build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                                if ev.click_count() >= 2 {
+                                    this.set_param(key, default, window, cx);
+                                }
+                            })),
+                    )
+                    .when((value - default).abs() > 1e-9, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("reset-{key}")))
+                                .px(px(4.))
+                                .text_color(rgb(ACCENT))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(rgb(0xffffff)))
+                                .child("↺")
+                                .tooltip({
+                                    let tip = self.t(Key::SliderReset);
+                                    move |window, cx| Tooltip::new(tip).build(window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| this.set_param(key, default, window, cx))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("info-{key}")))
+                            .text_xs()
+                            .text_color(rgb(0x5c5c66))
+                            .hover(|s| s.text_color(rgb(TEXT_SOFT)))
+                            .child("ⓘ")
+                            .tooltip(move |window, cx| Tooltip::new(info).build(window, cx)),
+                    )
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(0xffffff)).child(format!("{:.*}", decimals(c.step), value))),
+            )
+            .child(Slider::new(&self.sliders[key]))
+    }
+
+    fn duotone_colors(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let names = [Key::DuoShadows, Key::DuoMidtones, Key::DuoHighlights];
+        let auto = self.params.duo_mid.is_empty();
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap_1()
+            .when(self.params.duotone <= 0.0, |d| d.opacity(0.55))
+            .children(self.duo.iter().zip(names).enumerate().map(|(i, (picker, name))| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .child(ColorPicker::new(picker))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SOFT))
+                            .child(self.t(name))
+                            .when(i == 1 && auto, |d| d.child(div().text_color(rgb(FAINT)).child(format!("· {}", self.t(Key::DuoAuto)))))
+                            .when(i == 1 && !auto, |d| {
+                                d.child(
+                                    div()
+                                        .id("mid-auto")
+                                        .cursor_pointer()
+                                        .text_color(rgb(ACCENT))
+                                        .child("↺")
+                                        .tooltip({
+                                            let tip = self.t(Key::CpReset);
+                                            move |window, cx| Tooltip::new(tip).build(window, cx)
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            let mut params = this.params.clone();
+                                            params.duo_mid.clear();
+                                            this.apply(params, window, cx);
+                                        })),
+                                )
+                            }),
+                    )
+            }))
+            .child(icon_button("duo-swap", "⇄", self.t(Key::DuoSwap)).mt(px(4.)).on_click(cx.listener(|this, _, window, cx| {
+                let mut params = this.params.clone();
+                std::mem::swap(&mut params.duo_dark, &mut params.duo_light);
+                this.apply(params, window, cx);
+            })))
+    }
+}

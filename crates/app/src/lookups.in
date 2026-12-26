@@ -1,0 +1,74 @@
+pub fn control_label(group: Group, key: &str) -> Key {
+    match (group, key) {
+        (Group::BlobShape, "blur") => Key::ControlBlobShapeBlurLabel,
+        (Group::BlobShape, "threshold") => Key::ControlBlobShapeThresholdLabel,
+        (Group::BlobShape, "softness") => Key::ControlBlobShapeSoftnessLabel,
+        (Group::BlobShape, "hardness") => Key::ControlBlobShapeHardnessLabel,
+        (Group::BlobShape, "goo") => Key::ControlBlobShapeGooLabel,
+        (Group::Trails, "hold_fps") => Key::ControlTrailsHoldFpsLabel,
+        (Group::Trails, "trail_length") => Key::ControlTrailsTrailLengthLabel,
+        (Group::Trails, "trail_mode") => Key::ControlTrailsTrailModeLabel,
+        (Group::Trails, "blur") => Key::ControlTrailsBlurLabel,
+        (Group::TrailMotion, "trail_drift_x") => Key::ControlTrailMotionTrailDriftXLabel,
+        (Group::TrailMotion, "trail_drift_y") => Key::ControlTrailMotionTrailDriftYLabel,
+        (Group::TrailMotion, "trail_zoom") => Key::ControlTrailMotionTrailZoomLabel,
+        (Group::TrailMotion, "trail_smear") => Key::ControlTrailMotionTrailSmearLabel,
+        (Group::TrailMotion, "trail_hue") => Key::ControlTrailMotionTrailHueLabel,
+        (Group::Contrast, "contrast") => Key::ControlContrastContrastLabel,
+        (Group::Contrast, "midpoint") => Key::ControlContrastMidpointLabel,
+        (Group::Contrast, "gamma") => Key::ControlContrastGammaLabel,
+        (Group::Colour, "saturation") => Key::ControlColourSaturationLabel,
+        (Group::Colour, "hue_shift") => Key::ControlColourHueShiftLabel,
+        (Group::Colour, "color_keep") => Key::ControlColourColorKeepLabel,
+        (Group::Duotone, "duotone") => Key::ControlDuotoneDuotoneLabel,
+        (Group::Texture, "grain") => Key::ControlTextureGrainLabel,
+        (Group::Texture, "grain_size") => Key::ControlTextureGrainSizeLabel,
+        (Group::Motion, "temporal") => Key::ControlMotionTemporalLabel,
+        (Group::Motion, "wobble") => Key::ControlMotionWobbleLabel,
+        _ => Key::ControlMissing,
+    }
+}
+
+pub fn control_info(group: Group, key: &str) -> Key {
+    match (group, key) {
+        (Group::BlobShape, "blur") => Key::ControlBlobShapeBlurInfo,
+        (Group::BlobShape, "threshold") => Key::ControlBlobShapeThresholdInfo,
+        (Group::BlobShape, "softness") => Key::ControlBlobShapeSoftnessInfo,
+        (Group::BlobShape, "hardness") => Key::ControlBlobShapeHardnessInfo,
+        (Group::BlobShape, "goo") => Key::ControlBlobShapeGooInfo,
+        (Group::Trails, "hold_fps") => Key::ControlTrailsHoldFpsInfo,
+        (Group::Trails, "trail_length") => Key::ControlTrailsTrailLengthInfo,
+        (Group::Trails, "trail_mode") => Key::ControlTrailsTrailModeInfo,
+        (Group::Trails, "blur") => Key::ControlTrailsBlurInfo,
+        (Group::TrailMotion, "trail_drift_x") => Key::ControlTrailMotionTrailDriftXInfo,
+        (Group::TrailMotion, "trail_drift_y") => Key::ControlTrailMotionTrailDriftYInfo,
+        (Group::TrailMotion, "trail_zoom") => Key::ControlTrailMotionTrailZoomInfo,
+        (Group::TrailMotion, "trail_smear") => Key::ControlTrailMotionTrailSmearInfo,
+        (Group::TrailMotion, "trail_hue") => Key::ControlTrailMotionTrailHueInfo,
+        (Group::Contrast, "contrast") => Key::ControlContrastContrastInfo,
+        (Group::Contrast, "midpoint") => Key::ControlContrastMidpointInfo,
+        (Group::Contrast, "gamma") => Key::ControlContrastGammaInfo,
+        (Group::Colour, "saturation") => Key::ControlColourSaturationInfo,
+        (Group::Colour, "hue_shift") => Key::ControlColourHueShiftInfo,
+        (Group::Colour, "color_keep") => Key::ControlColourColorKeepInfo,
+        (Group::Duotone, "duotone") => Key::ControlDuotoneDuotoneInfo,
+        (Group::Texture, "grain") => Key::ControlTextureGrainInfo,
+        (Group::Texture, "grain_size") => Key::ControlTextureGrainSizeInfo,
+        (Group::Motion, "temporal") => Key::ControlMotionTemporalInfo,
+        (Group::Motion, "wobble") => Key::ControlMotionWobbleInfo,
+        _ => Key::ControlMissing,
+    }
+}
+
+pub fn group_title(group: Group) -> Key {
+    match group {
+        Group::BlobShape => Key::GroupBlobShape,
+        Group::Trails => Key::GroupTrails,
+        Group::TrailMotion => Key::GroupTrailMotion,
+        Group::Contrast => Key::GroupContrast,
+        Group::Colour => Key::GroupColour,
+        Group::Duotone => Key::GroupDuotone,
+        Group::Texture => Key::GroupTexture,
+        Group::Motion => Key::GroupMotion,
+    }
+}
