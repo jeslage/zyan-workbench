@@ -1,6 +1,6 @@
 [package]
 name = "zyan-engine"
-version = "1.0.0"
+version = "0.0.0"
 edition = "2021"
 description = "zyan's renderer, video pipeline, export job and storage. No UI code."
 publish = false
