@@ -24,6 +24,7 @@ strings! {
     AppDrop => ("Drop a video or click to upload", "Video hierher ziehen oder zum Hochladen klicken"),
     UpdateAvailable => ("Version {version} is available", "Version {version} ist verfügbar"),
     UpdateButton => ("Update available", "Update verfügbar"),
+    UpdateSkip => ("Skip update", "Update überspringen"),
     UpdateNow => ("Update now", "Jetzt aktualisieren"),
     UpdateFailedTitle => ("Update failed", "Update fehlgeschlagen"),
     UpdateDownloading => ("Downloading {n}%", "Lädt {n} %"),

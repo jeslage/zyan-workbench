@@ -12,6 +12,7 @@ use gpui_kit::*;
 use crate::app::{icon_button, CheckUpdates, Home, Zyan};
 use crate::i18n::{self, Key, Lang};
 use crate::icons::icon;
+use crate::settings;
 use crate::theme::*;
 use crate::update::{self, Update};
 
@@ -103,7 +104,12 @@ impl Shell {
         if !matches!(self.update, UpdateState::Idle | UpdateState::Available(_)) {
             return;
         }
-        self.update = found.map_or(UpdateState::Idle, UpdateState::Available);
+        // a skipped version stays hidden until a newer one comes out; the manual check in the settings shows it again
+        let skipped = settings::get("skippedVersion").and_then(|v| v.as_str().map(str::to_string));
+        self.update = match found {
+            Some(u) if manual || skipped.as_deref() != Some(u.version.as_str()) => UpdateState::Available(u),
+            _ => UpdateState::Idle,
+        };
         if manual && matches!(self.update, UpdateState::Idle) {
             self.note = Some("up-to-date");
             cx.spawn(async move |this, cx| {
@@ -166,6 +172,12 @@ impl Shell {
         .detach();
     }
 
+    fn skip_update(&mut self, version: &str, cx: &mut Context<Self>) {
+        settings::set("skippedVersion", version.into());
+        self.update = UpdateState::Idle;
+        cx.notify();
+    }
+
     /// The one button in the top right: only there while a new version is known (or an update is under way).
     fn update_button(&self, lang: Lang, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (label, failed, busy) = match &self.update {
@@ -219,7 +231,6 @@ impl Shell {
                     .text_color(rgb(if primary { 0x0a0a0a } else { TEXT_SOFT }))
                     .child(label)
             };
-            let close = button("update-close", Key::SettingsClose.text(lang).to_string(), false, true).on_click(|_, window, cx| window.close_dialog(cx));
             let (update, error, primary) = match &state {
                 UpdateState::Available(u) => (Some(u.clone()), None, None),
                 UpdateState::Failed(u, why) => (Some(u.clone()), Some(why.clone()), None),
@@ -229,9 +240,16 @@ impl Shell {
             };
             let version = update.as_ref().map(|u| u.version.clone()).unwrap_or_default();
             let title = if error.is_some() && version.is_empty() { Key::UpdateFailedTitle.text(lang).to_string() } else { i18n::fill(Key::UpdateAvailable.text(lang), &[("version", &version)]) };
-            let mut footer = div().flex().justify_end().gap_2().child(close);
+            let mut footer = div().flex().justify_end().gap_2();
             if let Some(button) = primary {
                 footer = footer.child(button);
+            }
+            if let (Some(u), None, UpdateState::Available(_)) = (&update, &error, &state) {
+                let (this, version) = (this.clone(), u.version.clone());
+                footer = footer.child(button("update-skip", Key::UpdateSkip.text(lang).to_string(), false, true).on_click(move |_, window, cx| {
+                    this.update(cx, |this, cx| this.skip_update(&version, cx));
+                    window.close_dialog(cx);
+                }));
             }
             if let Some(u) = &update {
                 let (go, notes_url) = (u.clone(), u.notes_url.clone());
