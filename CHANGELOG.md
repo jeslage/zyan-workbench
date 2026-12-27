@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1](https://github.com/jeslage/zyan-workbench/compare/v0.1.0...v0.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* Name release tags and titles vX.Y.Z without the package name ([ea9e4a4](https://github.com/jeslage/zyan-workbench/commit/ea9e4a4b1bd3c95f690bf50d900b10bfba3e31a2))
+* Name release tags and titles vX.Y.Z without the package name ([6fce666](https://github.com/jeslage/zyan-workbench/commit/6fce6661f374d46dba414709484a70dbb53a1237))
+* Read release tags that carry the package name ([2b3cdf5](https://github.com/jeslage/zyan-workbench/commit/2b3cdf586af57bf3f4004f0e1f8de11b049c42df))
+* Read release tags that carry the package name ([68e0216](https://github.com/jeslage/zyan-workbench/commit/68e02160dadd4c125e6eded576b56686ff4bb3f7))
+
 ## 0.1.0 (2026-12-27)
 
 
