@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guidance for people and AI agents working on **zyan**, the band's desktop toolshop. Read this before changing code. [README.md](README.md) describes the product; this file describes how the code works and how to change it safely.
+Guidance for people and AI agents working on **zyan**, the band's desktop workbench. Read this before changing code. [README.md](README.md) describes the product; this file describes how the code works and how to change it safely.
 
 ## What this is
 
-A macOS (Apple Silicon) desktop app written entirely in Rust: a [GPUI](https://www.gpui.rs) UI (Zed's framework, through the `gpui-kit` component library) around an engine that renders with wgpu and decodes with ffmpeg. There is no webview and no JavaScript. Right now it contains one tool, the **Video Style Generator**: it restyles a video into the band's soft, gooey, high-contrast look and exports an MP4. The intent is for this to grow into a single toolshop (a reel editor on the brand template, social posts, covers), so keep new work modular and keep what is shared (brand, UI, storage, i18n, decoding, rendering) separate from what belongs to one tool.
+A macOS (Apple Silicon) desktop app written entirely in Rust: a [GPUI](https://www.gpui.rs) UI (Zed's framework, through the `gpui-kit` component library) around an engine that renders with wgpu and decodes with ffmpeg. There is no webview and no JavaScript. Right now it contains one tool, the **Video Style Generator**: it restyles a video into the band's soft, gooey, high-contrast look and exports an MP4. The intent is for this to grow into a single workbench (a reel editor on the brand template, social posts, covers), so keep new work modular and keep what is shared (brand, UI, storage, i18n, decoding, rendering) separate from what belongs to one tool.
 
 Brand reference: black soft "blob" type on periwinkle `#7B8CFF`; the app UI is dark gray (`#1c1c1f` stage, `#0d0d0f` panels) with the same periwinkle accent (`crates/app/src/theme.rs`). There are no written brand guidelines in the repo yet.
 
@@ -168,7 +168,7 @@ There are no automated tests, so verify by running things:
 - The colour picker has no eyedropper (the old React one had one).
 - Seeking in long-GOP, high-bitrate clips takes up to about half a second.
 
-## Growing into a toolshop
+## Growing into a workbench
 
 Direction when the next tool arrives (the reel editor first):
 

@@ -1,6 +1,6 @@
 # zyan
 
-The toolshop for the band **zyan**: a desktop app (macOS, Apple Silicon) for making social media and video assets in our own visual style. Today it does one thing, the **Video Style Generator**. The plan is to grow it into one place for everything we need to publish: reels cut from our branding template, social posts, covers and so on.
+The workbench for the band **zyan**: a desktop app (macOS, Apple Silicon) for making social media and video assets in our own visual style. Today it does one thing, the **Video Style Generator**. The plan is to grow it into one place for everything we need to publish: reels cut from our branding template, social posts, covers and so on.
 
 ## The look
 
