@@ -25,6 +25,56 @@ pub struct Update {
     pub zip_url: String,
     pub zip_size: u64,
     pub sha256: String,
+    /// The release notes as GitHub has them (markdown); `note_lines` makes them readable.
+    pub notes: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NoteLine {
+    Heading(String),
+    Item(String),
+}
+
+/// The changelog of a release-please release without its markup: no version heading, no commit links, no repeats.
+pub fn note_lines(markdown: &str) -> Vec<NoteLine> {
+    let mut out: Vec<NoteLine> = Vec::new();
+    for raw in markdown.lines() {
+        let line = raw.trim();
+        let line = line.trim_end_matches(char::is_whitespace);
+        if line.is_empty() || line.starts_with("---") || line.starts_with(":robot:") || line.starts_with("## ") || line.starts_with("This PR was generated") {
+            continue;
+        }
+        let entry = if let Some(h) = line.strip_prefix("### ") {
+            NoteLine::Heading(h.trim().to_string())
+        } else {
+            let text = line.trim_start_matches(['*', '-']).trim();
+            // release-please ends each entry with ` ([abc1234](commit url))`
+            let text = match text.rfind(" ([") {
+                Some(i) if text.ends_with("))") => &text[..i],
+                _ => text,
+            };
+            NoteLine::Item(strip_links(text))
+        };
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// `[text](url)` becomes `text`.
+fn strip_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let Some(mid) = rest[open..].find("](").map(|i| open + i) else { break };
+        let Some(close) = rest[mid..].find(')').map(|i| mid + i) else { break };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..mid]);
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn current_version() -> &'static str {
@@ -85,6 +135,7 @@ fn parse_release(json: &str, current: &str, sums: impl FnOnce(&str) -> Option<St
         notes_url: release["html_url"].as_str().map(str::to_string).unwrap_or_else(releases_page),
         zip_url: zip["browser_download_url"].as_str()?.to_string(),
         zip_size: zip["size"].as_u64().unwrap_or(0),
+        notes: release["body"].as_str().unwrap_or("").to_string(),
         version,
         sha256,
     })
@@ -246,6 +297,15 @@ mod tests {
         let u = parse_release(&release(""), "1.0.0", |_| Some(SUMS.to_string())).unwrap();
         assert_eq!((u.version.as_str(), u.zip_size, u.zip_url.as_str()), ("1.1.0", 42, "https://example.test/z"));
         assert_eq!(u.sha256, "b".repeat(64));
+    }
+
+    #[test]
+    fn turns_release_notes_into_plain_lines() {
+        let body = ":robot: I have created a release *beep* *boop*\n---\n\n## [0.2.0](https://x.test/compare/v0.1.0...v0.2.0) (2026-01-01)\n\n\n### Features\n\n* Add [a thing](https://x.test/t) ([abc1234](https://x.test/commit/abc1234))\n* Add [a thing](https://x.test/t) ([def5678](https://x.test/commit/def5678))\n\n### Bug Fixes\n\n* Fix it ([abc1234](https://x.test/commit/abc1234))\n\n---\nThis PR was generated with [Release Please](https://x.test).";
+        assert_eq!(
+            note_lines(body),
+            vec![NoteLine::Heading("Features".into()), NoteLine::Item("Add a thing".into()), NoteLine::Heading("Bug Fixes".into()), NoteLine::Item("Fix it".into())]
+        );
     }
 
     #[test]

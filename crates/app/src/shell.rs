@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -11,7 +12,6 @@ use gpui_kit::*;
 use crate::app::{icon_button, CheckUpdates, Home, Zyan};
 use crate::i18n::{self, Key, Lang};
 use crate::icons::icon;
-use crate::settings;
 use crate::theme::*;
 use crate::update::{self, Update};
 
@@ -62,7 +62,7 @@ impl Shell {
         cx.subscribe(&video_style, |this: &mut Self, _, _: &CheckUpdates, cx| this.check_now(cx)).detach();
         let update = match update::take_failure() {
             // the swap script could not replace the app: offer the manual download
-            Some(why) => UpdateState::Failed(Update { version: String::new(), notes_url: update::releases_page(), zip_url: String::new(), zip_size: 0, sha256: String::new() }, why),
+            Some(why) => UpdateState::Failed(Update { version: String::new(), notes_url: update::releases_page(), zip_url: String::new(), zip_size: 0, sha256: String::new(), notes: String::new() }, why),
             None => UpdateState::Idle,
         };
         let mut shell = Shell { open: None, video_style, update, note: None };
@@ -103,11 +103,7 @@ impl Shell {
         if !matches!(self.update, UpdateState::Idle | UpdateState::Available(_)) {
             return;
         }
-        let skipped = settings::get("skippedVersion").and_then(|v| v.as_str().map(str::to_string));
-        self.update = match found {
-            Some(u) if manual || skipped.as_deref() != Some(u.version.as_str()) => UpdateState::Available(u),
-            _ => UpdateState::Idle,
-        };
+        self.update = found.map_or(UpdateState::Idle, UpdateState::Available);
         if manual && matches!(self.update, UpdateState::Idle) {
             self.note = Some("up-to-date");
             cx.spawn(async move |this, cx| {
@@ -170,68 +166,105 @@ impl Shell {
         .detach();
     }
 
-    fn skip_update(&mut self, version: &str, cx: &mut Context<Self>) {
-        settings::set("skippedVersion", version.into());
-        self.update = UpdateState::Idle;
-        cx.notify();
-    }
-
-    /// The pill and button left of the settings button; empty when there is nothing to say.
-    fn update_banner(&self, lang: Lang, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pill = |text: String, danger: bool| {
-            div().px_3().py(px(5.)).rounded(px(R_MD)).text_xs().bg(rgba(if danger { 0xff8a8a1f } else { 0x7b8cff26 })).text_color(rgb(if danger { DANGER } else { TEXT })).child(text)
+    /// The one button in the top right: only there while a new version is known (or an update is under way).
+    fn update_button(&self, lang: Lang, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (label, failed, busy) = match &self.update {
+            UpdateState::Idle => {
+                return self.note.map(|_| div().text_xs().text_color(rgb(MUTED)).child(Key::UpdateUpToDate.text(lang)).into_any_element());
+            }
+            UpdateState::Available(_) => (Key::UpdateButton.text(lang).to_string(), false, false),
+            UpdateState::Downloading(p) => (i18n::fill(Key::UpdateDownloading.text(lang), &[("n", &format!("{}", (p * 100.0).round()))]), false, true),
+            UpdateState::Installing => (Key::UpdateInstalling.text(lang).to_string(), false, true),
+            UpdateState::Failed(..) => (Key::UpdateFailedTitle.text(lang).to_string(), true, false),
         };
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        Some(
             div()
-                .id(id)
+                .id("update-button")
+                .flex()
+                .items_center()
+                .gap(px(6.))
                 .px_3()
                 .py(px(5.))
                 .rounded(px(R_MD))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(primary, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0a0a)).hover(|s| s.opacity(0.9)))
-                .when(!primary, |d| d.bg(rgb(FIELD)).text_color(rgb(TEXT_SOFT)).hover(|s| s.bg(rgb(HOVER))))
-                .active(|s| s.opacity(0.8))
+                .when(!busy, |d| d.cursor_pointer().active(|s| s.opacity(0.8)).hover(|s| s.opacity(0.9)))
+                .when(failed, |d| d.bg(rgba(0xff8a8a26)).text_color(rgb(DANGER)))
+                .when(!failed, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0a0a)))
+                .child(icon("download"))
                 .child(label)
-        };
-        let row = div().flex().items_center().gap(px(8.));
-        match &self.update {
-            UpdateState::Idle => self.note.map(|_| row.child(div().text_xs().text_color(rgb(MUTED)).child(Key::UpdateUpToDate.text(lang))).into_any_element()),
-            UpdateState::Available(u) => {
-                let (version, go, skip, notes) = (u.version.clone(), u.clone(), u.version.clone(), u.notes_url.clone());
-                Some(
-                    row.child(
-                        pill(i18n::fill(Key::UpdateAvailable.text(lang), &[("version", &version)]), false)
-                            .id("update-pill")
-                            .cursor_pointer()
-                            .tooltip(crate::tooltip::text_tip(Key::UpdateNotes.text(lang)))
-                            .on_click(move |_, _, cx| cx.open_url(&notes)),
-                    )
-                    .child(button("update-skip", Key::UpdateSkip.text(lang), false).on_click(cx.listener(move |this, _, _, cx| this.skip_update(&skip, cx))))
-                    .child(
-                        button("update-go", Key::UpdateButton.text(lang), true)
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(icon("download"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.start_update(go.clone(), cx))),
-                    )
-                    .into_any_element(),
-                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_update_dialog(window, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// The version, what changed, and Close / Update now. It follows the update's state, so the button turns into the progress.
+    fn open_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let shell = this.read(cx);
+            let lang = shell.lang(cx);
+            let state = shell.update.clone();
+            let button = |id: &'static str, label: String, primary: bool, enabled: bool| {
+                div()
+                    .id(id)
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(R_MD))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(enabled, |d| d.cursor_pointer().active(|s| s.opacity(0.8)))
+                    .when(!enabled, |d| d.opacity(0.5))
+                    .bg(rgb(if primary { ACCENT } else { FIELD }))
+                    .text_color(rgb(if primary { 0x0a0a0a } else { TEXT_SOFT }))
+                    .child(label)
+            };
+            let close = button("update-close", Key::SettingsClose.text(lang).to_string(), false, true).on_click(|_, window, cx| window.close_dialog(cx));
+            let (update, error, primary) = match &state {
+                UpdateState::Available(u) => (Some(u.clone()), None, None),
+                UpdateState::Failed(u, why) => (Some(u.clone()), Some(why.clone()), None),
+                UpdateState::Downloading(p) => (None, None, Some(button("update-now", i18n::fill(Key::UpdateDownloading.text(lang), &[("n", &format!("{}", (p * 100.0).round()))]), true, false))),
+                UpdateState::Installing => (None, None, Some(button("update-now", Key::UpdateInstalling.text(lang).to_string(), true, false))),
+                UpdateState::Idle => (None, None, None),
+            };
+            let version = update.as_ref().map(|u| u.version.clone()).unwrap_or_default();
+            let title = if error.is_some() && version.is_empty() { Key::UpdateFailedTitle.text(lang).to_string() } else { i18n::fill(Key::UpdateAvailable.text(lang), &[("version", &version)]) };
+            let mut footer = div().flex().justify_end().gap_2().child(close);
+            if let Some(button) = primary {
+                footer = footer.child(button);
             }
-            UpdateState::Downloading(p) => Some(row.child(pill(i18n::fill(Key::UpdateDownloading.text(lang), &[("n", &format!("{}", (p * 100.0).round()))]), false)).into_any_element()),
-            UpdateState::Installing => Some(row.child(pill(Key::UpdateInstalling.text(lang).to_string(), false)).into_any_element()),
-            UpdateState::Failed(u, why) => {
-                let (retry, notes) = (u.clone(), u.notes_url.clone());
-                let message = if why == "busy" { Key::UpdateBusy.text(lang).to_string() } else { i18n::fill(Key::UpdateFailed.text(lang), &[("error", why)]) };
-                let mut row = row.child(pill(message, true));
-                if !retry.zip_url.is_empty() {
-                    row = row.child(button("update-retry", Key::UpdateRetry.text(lang), true).on_click(cx.listener(move |this, _, _, cx| this.start_update(retry.clone(), cx))));
+            if let Some(u) = &update {
+                let (go, notes_url) = (u.clone(), u.notes_url.clone());
+                if error.is_some() {
+                    footer = footer.child(button("update-manual", Key::UpdateManual.text(lang).to_string(), false, true).on_click(move |_, _, cx| cx.open_url(&notes_url)));
                 }
-                Some(row.child(button("update-manual", Key::UpdateManual.text(lang), false).on_click(move |_, _, cx| cx.open_url(&notes))).into_any_element())
+                if !go.zip_url.is_empty() {
+                    let label = if error.is_some() { Key::UpdateRetry } else { Key::UpdateNow };
+                    let this = this.clone();
+                    footer = footer.child(button("update-now", label.text(lang).to_string(), true, true).on_click(move |_, _, cx| {
+                        let go = go.clone();
+                        this.update(cx, |this, cx| this.start_update(go, cx));
+                    }));
+                }
             }
-        }
+            let message = error.map(|why| if why == "busy" { Key::UpdateBusy.text(lang).to_string() } else { i18n::fill(Key::UpdateFailed.text(lang), &[("error", &why)]) });
+            let notes = update.as_ref().map(|u| update::note_lines(&u.notes)).unwrap_or_default();
+            dialog.title(title).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .when_some(message, |d, m| d.child(div().text_sm().text_color(rgb(DANGER)).child(m)))
+                    .when(!notes.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(rgb(MUTED)).child(Key::UpdateNotes.text(lang))).child(
+                            div().id("update-notes").max_h(px(280.)).overflow_y_scroll().flex().flex_col().gap(px(4.)).children(notes.into_iter().map(|line| match line {
+                                update::NoteLine::Heading(h) => div().mt_2().text_sm().font_weight(FontWeight::SEMIBOLD).child(h).into_any_element(),
+                                update::NoteLine::Item(i) => div().flex().gap(px(8.)).text_sm().text_color(rgb(TEXT_SOFT)).child(div().child("•")).child(div().flex_1().child(i)).into_any_element(),
+                            })),
+                        )
+                    }),
+            ).footer(footer)
+        });
     }
 
     fn lang(&self, cx: &App) -> Lang {
@@ -330,7 +363,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .children(self.update_banner(lang, cx))
+                    .children(self.update_button(lang, cx))
                     .child(icon_button("settings-dashboard", icon("settings"), Key::SettingsTitle.text(lang)).on_click(cx.listener(|this, _, window, cx| {
                         this.video_style.update(cx, |zyan, cx| zyan.open_settings(window, cx));
                     }))),
