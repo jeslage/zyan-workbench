@@ -70,7 +70,8 @@ fn parse_release(json: &str, current: &str, sums: impl FnOnce(&str) -> Option<St
     if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true) {
         return None;
     }
-    let version = release["tag_name"].as_str()?.trim_start_matches('v').to_string();
+    // the tag is `zyan-v0.1.0` (release-please adds the package name) or a plain `v0.1.0`
+    let version = release["tag_name"].as_str()?.rsplit('v').next()?.to_string();
     if !is_newer(&version, current) {
         return None;
     }
@@ -245,6 +246,12 @@ mod tests {
         let u = parse_release(&release(""), "1.0.0", |_| Some(SUMS.to_string())).unwrap();
         assert_eq!((u.version.as_str(), u.zip_size, u.zip_url.as_str()), ("1.1.0", 42, "https://example.test/z"));
         assert_eq!(u.sha256, "b".repeat(64));
+    }
+
+    #[test]
+    fn reads_a_tag_with_the_package_name() {
+        let json = release("").replace("\"v1.1.0\"", "\"zyan-v1.1.0\"");
+        assert_eq!(parse_release(&json, "1.0.0", |_| Some(SUMS.to_string())).unwrap().version, "1.1.0");
     }
 
     #[test]
