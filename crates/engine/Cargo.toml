@@ -1,0 +1,17 @@
+[package]
+name = "zyan-engine"
+version = "1.0.0"
+edition = "2021"
+description = "zyan's renderer, video pipeline, export job and storage. No UI code."
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+libc = "0.2"
+wgpu = "31"
+pollster = "1"
+# Static, LGPL-only build compiled from source (about 2 min once); decodes every container the app accepts, ProRes alpha included.
+ffmpeg-next = { version = "9.1.0", features = ["build"] }
+
