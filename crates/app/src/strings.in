@@ -2,7 +2,7 @@
 strings! {
     ControlMissing => ("", ""),
     ErrorGpu => ("The GPU renderer could not start", "Der GPU-Renderer konnte nicht gestartet werden"),
-    DashboardTitle => ("zyan toolshop", "zyan toolshop"),
+    DashboardTitle => ("zyan workbench", "zyan workbench"),
     DashboardSubtitle => ("Pick a tool to get started.", "Wähle ein Werkzeug, um loszulegen."),
     DashboardBack => ("All tools", "Alle Werkzeuge"),
     DashboardMore => ("More tools are on the way", "Weitere Werkzeuge folgen"),
